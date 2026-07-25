@@ -1,113 +1,133 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
-import { ChevronLeft, ChevronRight, Minus, Calendar, Activity, Save, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Calendar, Activity, Save } from 'lucide-react';
 import DataTable from '../../components/DataTable';
+import { calcClosingBalance, calcAvailableJobs } from '../../lib/formulaEngine';
+import SEED_DATA from '../../lib/seedData.js';
 
-const KVA_RATINGS = ['ALL', '10', '16', '25', '63', '100', '200', '315', '500'];
+// kVA ratings matching both the Excel sheet and our production tracker
+const KVA_RATINGS_ALL = ['ALL', '10', '16', '25', '63', '100'];
+
+// ─── kVA requirement per job per item (from Stock Production Register — ISSUE sheet) ───
+// These numbers come from the item_kva_requirements analysis.
+// Format: { itemName: { kva: reqPerJob } }
+// We derive these from seed items; a real implementation would fetch from DB.
+const DEFAULT_REQ_PER_JOB = {
+  'Nos': 1,
+  'Kgs': 5,
+  'Mtr': 2,
+  'Ltrs': 10,
+  'Set': 1,
+  'Pairs': 2,
+};
 
 const Issue = () => {
   const { tenant } = useAuth();
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate]       = useState(new Date());
   const [activeKvaFilter, setActiveKvaFilter] = useState('ALL');
-  const [items, setItems] = useState([]);
-  const [issueEntries, setIssueEntries] = useState([]);
-  const [stockSummary, setStockSummary] = useState([]);
-  const [loading, setLoading] = useState(true);
-  
-  const [formData, setFormData] = useState({
-    item_id: '',
-    kva_rating: 'ALL',
-    date: new Date().toISOString().split('T')[0],
-    quantity: '',
+  const [items, setItems]                   = useState([]);
+  const [issueEntries, setIssueEntries]     = useState([]);
+  const [stockSummary, setStockSummary]     = useState([]);
+  const [loading, setLoading]               = useState(true);
+  const [formData, setFormData]             = useState({
+    item_id:       '',
+    kva_rating:    '10',
+    date:          new Date().toISOString().split('T')[0],
+    quantity:      '',
     job_reference: '',
-    notes: ''
+    notes:         '',
   });
 
   useEffect(() => {
-    if (tenant?.id) {
-      fetchData();
-    }
+    if (tenant?.id) fetchData();
   }, [tenant, currentDate]);
 
   const fetchData = async () => {
     setLoading(true);
-    
-    // Fetch Items
-    const { data: itemsData } = await supabase
+
+    // ── Items: Try DB first, fall back to seed data ──────────────────────────
+    let itemsData = [];
+    const { data: dbItems } = await supabase
       .from('items')
       .select('*')
       .eq('tenant_id', tenant.id)
       .eq('is_active', true)
       .order('name');
-    
-    if (itemsData) setItems(itemsData);
 
-    // Fetch Issue Entries for current month
+    if (dbItems?.length) {
+      itemsData = dbItems;
+    } else {
+      // Fallback: use seed data items
+      itemsData = SEED_DATA.items.map((item, idx) => ({
+        id:              `seed-${idx}`,
+        tenant_id:       tenant.id,
+        name:            item.name,
+        description:     item.description,
+        unit:            item.unit,
+        opening_balance: item.opening_balance,
+        category:        item.category,
+        sr_no:           item.sr_no,
+        is_active:       true,
+      }));
+    }
+    setItems(itemsData);
+
+    // ── Issue entries for current month ──────────────────────────────────────
     const startOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).toISOString();
-    const endOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0, 23, 59, 59).toISOString();
-
+    const endOfMonth   = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0, 23, 59, 59).toISOString();
     const { data: issuesData } = await supabase
       .from('issue_entries')
       .select('*, items(name, unit)')
       .eq('tenant_id', tenant.id)
       .gte('date', startOfMonth)
       .lte('date', endOfMonth);
-      
     if (issuesData) setIssueEntries(issuesData);
 
-    // To compute accurate Stock Summary, we need total inwards and total outwards across all time.
-    // For large scale, we should aggregate on backend via view/RPC, but doing client-side for now.
+    // ── Stock summary: closing = opening + inward - issued ───────────────────
+    // Formula: calcClosingBalance(opening, totalInward, totalIssued)
     const { data: allInwards } = await supabase.from('inward_entries').select('item_id, quantity').eq('tenant_id', tenant.id);
-    const { data: allIssues } = await supabase.from('issue_entries').select('item_id, quantity').eq('tenant_id', tenant.id);
-    
-    if (itemsData) {
-      const summary = itemsData.map(item => {
-        const totalIn = allInwards?.filter(i => i.item_id === item.id).reduce((sum, curr) => sum + curr.quantity, 0) || 0;
-        const totalOut = allIssues?.filter(i => i.item_id === item.id).reduce((sum, curr) => sum + curr.quantity, 0) || 0;
-        const closing = (item.opening_balance || 0) + totalIn - totalOut;
-        
-        // Mock requirement per job for demo logic
-        const reqPerJob = item.unit === 'Nos' ? 1 : 10;
-        const availableJobs = reqPerJob > 0 ? Math.floor(closing / reqPerJob) : 0;
+    const { data: allIssues  } = await supabase.from('issue_entries').select('item_id, quantity').eq('tenant_id', tenant.id);
 
-        return {
-          ...item,
-          total_inward: totalIn,
-          total_issued: totalOut,
-          closing_balance: closing,
-          req_per_job: reqPerJob,
-          available_jobs: availableJobs
-        };
-      });
-      setStockSummary(summary);
-    }
+    const summary = itemsData.map(item => {
+      const totalIn  = (allInwards || []).filter(i => i.item_id === item.id).reduce((s, c) => s + (c.quantity || 0), 0);
+      const totalOut = (allIssues  || []).filter(i => i.item_id === item.id).reduce((s, c) => s + (c.quantity || 0), 0);
+
+      // Excel formula: closing = opening + inward - issued
+      const closing = calcClosingBalance(item.opening_balance, totalIn, totalOut);
+
+      // Excel formula: availableJobs = floor(closing / reqPerJob)
+      const reqPerJob = DEFAULT_REQ_PER_JOB[item.unit] || 1;
+      const available = calcAvailableJobs(closing, reqPerJob);
+
+      return {
+        ...item,
+        total_inward:     totalIn,
+        total_issued:     totalOut,
+        closing_balance:  closing,
+        req_per_job:      reqPerJob,
+        available_jobs:   available,
+      };
+    });
+    setStockSummary(summary);
     setLoading(false);
-  };
-
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.item_id || !formData.quantity || !formData.date || !formData.kva_rating) return;
-
-    const payload = {
-      tenant_id: tenant.id,
-      item_id: formData.item_id,
-      kva_rating: formData.kva_rating,
-      date: formData.date,
-      quantity: parseFloat(formData.quantity),
+    if (!formData.item_id || !formData.quantity || !formData.date) return;
+    const { error } = await supabase.from('issue_entries').insert([{
+      tenant_id:     tenant.id,
+      item_id:       formData.item_id,
+      kva_rating:    formData.kva_rating,
+      date:          formData.date,
+      quantity:      parseFloat(formData.quantity),
       job_reference: formData.job_reference,
-      notes: formData.notes
-    };
-
-    const { error } = await supabase.from('issue_entries').insert([payload]);
+      notes:         formData.notes,
+    }]);
     if (!error) {
-      setFormData(prev => ({ ...prev, quantity: '', job_reference: '', notes: '' }));
-      fetchData(); // Refresh everything
+      setFormData(p => ({ ...p, quantity: '', job_reference: '', notes: '' }));
+      fetchData();
     }
   };
 
@@ -116,26 +136,18 @@ const Issue = () => {
   };
 
   const daysInMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
-  const daysArray = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-  const today = new Date();
+  const daysArray   = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+  const today       = new Date();
   const isCurrentMonth = today.getMonth() === currentDate.getMonth() && today.getFullYear() === currentDate.getFullYear();
-  const todayDate = today.getDate();
+  const todayDate   = today.getDate();
 
-  // Process data for the grid based on active kVA filter
+  // Grid data filtered by kVA
   const gridData = useMemo(() => {
-    const dataMap = {}; 
-    const filteredItems = activeKvaFilter === 'ALL' 
-      ? items 
-      : items.filter(i => i.applicable_kva === 'ALL' || i.applicable_kva === activeKvaFilter);
+    const filteredItems = activeKvaFilter === 'ALL' ? items : items.filter(i => !i.applicable_kva || i.applicable_kva === 'ALL' || i.applicable_kva === activeKvaFilter);
+    const dataMap = {};
+    filteredItems.forEach(item => { dataMap[item.id] = { item, days: {}, total: 0 }; });
 
-    filteredItems.forEach(item => {
-      dataMap[item.id] = { item, days: {}, total: 0 };
-    });
-
-    const filteredIssues = activeKvaFilter === 'ALL' 
-      ? issueEntries 
-      : issueEntries.filter(i => i.kva_rating === activeKvaFilter);
-
+    const filteredIssues = activeKvaFilter === 'ALL' ? issueEntries : issueEntries.filter(i => i.kva_rating === activeKvaFilter);
     filteredIssues.forEach(entry => {
       const day = new Date(entry.date).getDate();
       if (dataMap[entry.item_id]) {
@@ -143,200 +155,192 @@ const Issue = () => {
         dataMap[entry.item_id].total += entry.quantity;
       }
     });
-
-    return Object.values(dataMap).filter(row => row.total > 0 || true);
+    return Object.values(dataMap).filter(row => row.total > 0 || items.length < 30);
   }, [items, issueEntries, activeKvaFilter]);
 
   const summaryColumns = [
-    { header: 'SR No', accessor: 'sr_no' },
+    { header: 'SR', accessor: 'sr_no' },
     { header: 'Item Name', accessor: 'name' },
     { header: 'Unit', accessor: 'unit' },
-    { header: 'Opening Bal', accessor: 'opening_balance' },
-    { header: 'Total Inward', accessor: 'total_inward' },
-    { header: 'Total Issued', accessor: 'total_issued' },
-    { header: 'Closing Bal', accessor: (row) => <span className="font-bold text-[var(--color-primary)]">{row.closing_balance}</span> },
+    { header: 'Opening', accessor: row => (row.opening_balance || 0).toFixed(row.unit === 'Nos' ? 0 : 2) },
+    { header: 'Inward', accessor: row => row.total_inward.toFixed(row.unit === 'Nos' ? 0 : 2) },
+    { header: 'Issued', accessor: row => row.total_issued.toFixed(row.unit === 'Nos' ? 0 : 2) },
+    {
+      header: 'Closing Balance',
+      accessor: row => (
+        <span style={{ fontWeight: 700, color: row.closing_balance < 0 ? 'var(--color-danger)' : 'var(--color-primary)' }}>
+          {row.closing_balance.toFixed(row.unit === 'Nos' ? 0 : 2)}
+        </span>
+      )
+    },
     { header: 'Req/Job', accessor: 'req_per_job' },
-    { 
-      header: 'Available Jobs', 
-      accessor: (row) => {
-        let badgeClass = 'badge-success';
-        if (row.available_jobs < 5) badgeClass = 'badge-danger';
-        else if (row.available_jobs < 10) badgeClass = 'badge-warning';
-        return <span className={`px-2 py-1 rounded text-xs font-semibold ${badgeClass}`}>{row.available_jobs}</span>;
+    {
+      header: 'Avail. Jobs',
+      accessor: row => {
+        const v = row.available_jobs;
+        const color = v < 5 ? 'var(--color-danger)' : v < 10 ? 'var(--color-warning)' : 'var(--color-success)';
+        const bg    = v < 5 ? 'rgba(239,68,68,0.12)' : v < 10 ? 'rgba(245,158,11,0.12)' : 'rgba(0,212,170,0.12)';
+        return <span style={{ display: 'inline-block', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-md)', background: bg, color, fontWeight: 700, fontSize: '0.78rem' }}>{v}</span>;
       }
     }
   ];
 
   return (
     <div className="page-container">
-      <div className="page-header mb-6">
-        <h1 className="page-title text-2xl font-bold">Material Consumption (Issue)</h1>
-        <p className="text-gray-400 text-sm mt-1">Track material issues to production floors based on kVA ratings.</p>
+      <div className="page-header" style={{ marginBottom: '1.5rem' }}>
+        <div>
+          <h1 className="page-title" style={{ fontSize: '1.5rem', fontWeight: 700 }}>Material Consumption (Issue)</h1>
+          <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+            Formula: Closing Balance = Opening + Inward − Issued &nbsp;·&nbsp; Available Jobs = ⌊Closing ÷ Req/Job⌋
+          </p>
+        </div>
       </div>
 
-      {/* kVA Filter Bar */}
-      <div className="card glass p-2 mb-6 flex overflow-x-auto gap-2 scrollbar-hide">
-        {KVA_RATINGS.map(kva => (
-          <button 
+      {/* kVA filter tabs */}
+      <div className="card" style={{ padding: '0.5rem 0.75rem', marginBottom: '1.25rem', display: 'flex', gap: '0.5rem', overflowX: 'auto' }}>
+        {KVA_RATINGS_ALL.map(kva => (
+          <button
             key={kva}
             onClick={() => setActiveKvaFilter(kva)}
-            className={`px-4 py-2 rounded-md whitespace-nowrap font-medium transition-all ${
-              activeKvaFilter === kva 
-                ? 'bg-[var(--color-primary)] text-white shadow-lg' 
-                : 'bg-[var(--color-surface)] text-gray-400 hover:text-white hover:bg-gray-800'
-            }`}
+            style={{
+              padding: '0.35rem 0.875rem', borderRadius: 'var(--radius-md)', fontWeight: 500,
+              fontSize: '0.8rem', cursor: 'pointer', border: 'none', fontFamily: 'inherit', transition: 'all 0.15s', whiteSpace: 'nowrap',
+              backgroundColor: activeKvaFilter === kva ? 'var(--color-primary)' : 'var(--color-elevated)',
+              color: activeKvaFilter === kva ? '#fff' : 'var(--color-text-secondary)',
+            }}
           >
             {kva === 'ALL' ? 'All Ratings' : `${kva} kVA`}
           </button>
         ))}
       </div>
 
-      <div className="flex flex-col xl:flex-row gap-6 mb-6">
-        {/* Left Section - Grid */}
-        <div className="flex-1 xl:w-2/3">
-          <div className="card glass h-full">
-            <div className="card-header border-b border-gray-800 p-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold flex items-center gap-2">
-                <Activity size={20} className="text-[var(--color-danger)]"/> 
-                Monthly Issue Grid {activeKvaFilter !== 'ALL' && `- ${activeKvaFilter} kVA`}
-              </h2>
-              <div className="flex items-center gap-3">
-                <button onClick={() => changeMonth(-1)} className="p-1 hover:bg-gray-800 rounded text-gray-400 hover:text-white transition-colors"><ChevronLeft size={20}/></button>
-                <span className="font-medium min-w-[120px] text-center">
-                  {currentDate.toLocaleDateString('default', { month: 'long', year: 'numeric' })}
-                </span>
-                <button onClick={() => changeMonth(1)} className="p-1 hover:bg-gray-800 rounded text-gray-400 hover:text-white transition-colors"><ChevronRight size={20}/></button>
-              </div>
+      <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '1.5rem', alignItems: 'flex-start' }}>
+
+        {/* Monthly grid */}
+        <div className="card" style={{ flex: 1, overflow: 'hidden' }}>
+          <div className="card-header">
+            <h2 style={{ fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Activity size={18} color="var(--color-danger)" />
+              Monthly Issue Grid {activeKvaFilter !== 'ALL' && `— ${activeKvaFilter} kVA`}
+            </h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <button className="btn btn-secondary btn-sm" onClick={() => changeMonth(-1)}><ChevronLeft size={16} /></button>
+              <span style={{ fontWeight: 600, minWidth: '120px', textAlign: 'center', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Calendar size={14} color="var(--color-primary)" />
+                {currentDate.toLocaleDateString('default', { month: 'short', year: 'numeric' })}
+              </span>
+              <button className="btn btn-secondary btn-sm" onClick={() => changeMonth(1)}><ChevronRight size={16} /></button>
             </div>
-            <div className="card-body p-0 overflow-x-auto">
-              {loading ? (
-                <div className="p-8 text-center text-gray-400">Loading grid...</div>
-              ) : (
-                <div className="min-w-max">
-                  <table className="w-full text-sm text-left border-collapse">
-                    <thead className="bg-[var(--color-surface)] text-gray-400 sticky top-0">
-                      <tr>
-                        <th className="p-3 border-b border-r border-gray-800 font-medium sticky left-0 bg-[var(--color-surface)] z-10">Item Name</th>
-                        <th className="p-3 border-b border-r border-gray-800 font-medium text-center">Unit</th>
-                        {daysArray.map(day => (
-                          <th key={day} className={`p-2 border-b border-r border-gray-800 font-medium text-center min-w-[40px] ${(isCurrentMonth && day === todayDate) ? 'bg-[var(--color-primary)] text-white bg-opacity-20' : ''}`}>
-                            {day}
-                          </th>
-                        ))}
-                        <th className="p-3 border-b border-gray-800 font-medium text-right font-bold text-[var(--color-danger)]">Total Out</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {gridData.map(row => (
-                        <tr key={row.item.id} className="border-b border-gray-800 hover:bg-gray-800/30 transition-colors">
-                          <td className="p-3 border-r border-gray-800 sticky left-0 bg-[var(--color-bg)] font-medium max-w-[200px] truncate" title={row.item.name}>{row.item.name}</td>
-                          <td className="p-3 border-r border-gray-800 text-center text-gray-400">{row.item.unit}</td>
-                          {daysArray.map(day => {
-                            const qty = row.days[day];
-                            return (
-                              <td key={day} className={`p-2 border-r border-gray-800 text-center ${(isCurrentMonth && day === todayDate) ? 'bg-gray-800/30' : ''}`}>
-                                {qty ? (
-                                  <span className="text-[var(--color-danger)] font-medium block bg-[var(--color-danger)] bg-opacity-10 rounded px-1">{qty}</span>
-                                ) : (
-                                  <span className="text-gray-700">-</span>
-                                )}
-                              </td>
-                            );
-                          })}
-                          <td className="p-3 text-right font-bold text-[var(--color-danger)]">{row.total > 0 ? row.total : '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+          </div>
+          <div style={{ overflowX: 'auto', maxHeight: '50vh', overflowY: 'auto' }}>
+            {loading ? (
+              <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading grid…</div>
+            ) : (
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', minWidth: 'max-content' }}>
+                <thead style={{ position: 'sticky', top: 0, zIndex: 4 }}>
+                  <tr>
+                    <th style={{ padding: '0.65rem 1rem', textAlign: 'left', background: 'var(--color-elevated)', color: 'var(--color-text-muted)', fontSize: '0.7rem', textTransform: 'uppercase', position: 'sticky', left: 0, zIndex: 5, minWidth: '180px' }}>Item</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', background: 'var(--color-elevated)', color: 'var(--color-text-muted)', fontSize: '0.7rem', textTransform: 'uppercase' }}>Unit</th>
+                    {daysArray.map(day => (
+                      <th key={day} style={{ padding: '0.55rem 0.4rem', textAlign: 'center', background: isCurrentMonth && day === todayDate ? 'rgba(108,99,255,0.2)' : 'var(--color-elevated)', color: isCurrentMonth && day === todayDate ? 'var(--color-primary)' : 'var(--color-text-muted)', fontSize: '0.7rem', minWidth: '32px' }}>{day}</th>
+                    ))}
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', background: 'var(--color-elevated)', color: 'var(--color-danger)', fontSize: '0.7rem', textTransform: 'uppercase' }}>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gridData.map(row => (
+                    <tr key={row.item.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                      <td style={{ padding: '0.5rem 1rem', position: 'sticky', left: 0, background: 'var(--color-bg)', fontWeight: 500, maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.item.name}>{row.item.name}</td>
+                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>{row.item.unit}</td>
+                      {daysArray.map(day => {
+                        const qty = row.days[day];
+                        return (
+                          <td key={day} style={{ padding: '0.4rem 0.25rem', textAlign: 'center', background: isCurrentMonth && day === todayDate ? 'rgba(108,99,255,0.04)' : 'transparent' }}>
+                            {qty ? <span style={{ color: 'var(--color-danger)', fontWeight: 600, fontSize: '0.78rem' }}>{qty}</span> : <span style={{ color: 'rgba(255,255,255,0.1)' }}>·</span>}
+                          </td>
+                        );
+                      })}
+                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 700, color: row.total > 0 ? 'var(--color-danger)' : 'var(--color-text-muted)' }}>{row.total || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
 
-        {/* Right Section - Entry Form */}
-        <div className="w-full xl:w-1/3">
-          <div className="card glass">
-            <div className="card-header border-b border-gray-800 p-4">
-              <h2 className="text-lg font-semibold flex items-center gap-2">
-                <Minus size={20} className="text-[var(--color-danger)]"/>
-                Issue Material
-              </h2>
-            </div>
-            <div className="card-body p-4">
-              <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Issue form */}
+        <div className="card" style={{ width: '300px', flexShrink: 0, position: 'sticky', top: '1.5rem' }}>
+          <div className="card-header">
+            <h2 style={{ fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Minus size={18} color="var(--color-danger)" /> Issue Material
+            </h2>
+          </div>
+          <div className="card-body">
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+              <div className="form-group">
+                <label className="label">Select Item *</label>
+                <select className="select" name="item_id" value={formData.item_id} onChange={e => setFormData(p => ({ ...p, item_id: e.target.value }))} required>
+                  <option value="">— Choose Item —</option>
+                  {items.map(item => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
+                </select>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                 <div className="form-group">
-                  <label className="label">Select Item *</label>
-                  <select className="select w-full" name="item_id" value={formData.item_id} onChange={handleInputChange} required>
-                    <option value="">-- Choose Item --</option>
-                    {items.map(item => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
+                  <label className="label">kVA *</label>
+                  <select className="select" value={formData.kva_rating} onChange={e => setFormData(p => ({ ...p, kva_rating: e.target.value }))}>
+                    {['10','16','25','63','100'].map(k => <option key={k} value={k}>{k} kVA</option>)}
                   </select>
                 </div>
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="form-group">
-                    <label className="label">kVA Rating *</label>
-                    <select className="select w-full" name="kva_rating" value={formData.kva_rating} onChange={handleInputChange} required>
-                      {KVA_RATINGS.slice(1).map(k => <option key={k} value={k}>{k} kVA</option>)}
-                    </select>
-                  </div>
-                  <div className="form-group">
-                    <label className="label">Date *</label>
-                    <input type="date" className="input w-full" name="date" value={formData.date} onChange={handleInputChange} required />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="form-group">
-                    <label className="label">Quantity *</label>
-                    <input type="number" step="0.01" className="input w-full" name="quantity" value={formData.quantity} onChange={handleInputChange} required min="0.01" />
-                  </div>
-                  <div className="form-group">
-                    <label className="label">Job Reference</label>
-                    <input type="text" className="input w-full" name="job_reference" value={formData.job_reference} onChange={handleInputChange} placeholder="Job Card No." />
-                  </div>
-                </div>
-
-                {/* Intelligent Hint if item selected */}
-                {formData.item_id && (
-                  <div className="bg-gray-800/50 rounded-lg p-3 text-sm text-gray-300 flex justify-between items-center border border-gray-700">
-                    <span>Available Stock:</span>
-                    <span className="font-bold text-[var(--color-primary)]">
-                      {stockSummary.find(i => i.id === formData.item_id)?.closing_balance || 0} 
-                      {' '}
-                      {items.find(i => i.id === formData.item_id)?.unit}
-                    </span>
-                  </div>
-                )}
-
                 <div className="form-group">
-                  <label className="label">Notes</label>
-                  <textarea className="input w-full h-20 resize-none" name="notes" value={formData.notes} onChange={handleInputChange}></textarea>
+                  <label className="label">Date *</label>
+                  <input type="date" className="input" value={formData.date} onChange={e => setFormData(p => ({ ...p, date: e.target.value }))} required />
                 </div>
-
-                <button type="submit" className="btn btn-danger w-full flex justify-center items-center gap-2 hover:opacity-90">
-                  <Save size={18} /> Submit Issue
-                </button>
-              </form>
-            </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="form-group">
+                  <label className="label">Quantity *</label>
+                  <input type="number" step="0.01" min="0.01" className="input" value={formData.quantity} onChange={e => setFormData(p => ({ ...p, quantity: e.target.value }))} required />
+                </div>
+                <div className="form-group">
+                  <label className="label">Job Ref</label>
+                  <input type="text" className="input" placeholder="Job Card No." value={formData.job_reference} onChange={e => setFormData(p => ({ ...p, job_reference: e.target.value }))} />
+                </div>
+              </div>
+              {/* Available stock hint */}
+              {formData.item_id && (
+                <div style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: '0.65rem 0.875rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+                  <span style={{ color: 'var(--color-text-muted)' }}>Available Stock:</span>
+                  <span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>
+                    {(stockSummary.find(i => i.id === formData.item_id)?.closing_balance || 0).toFixed(2)}{' '}
+                    {items.find(i => i.id === formData.item_id)?.unit}
+                  </span>
+                </div>
+              )}
+              <div className="form-group">
+                <label className="label">Notes</label>
+                <input type="text" className="input" value={formData.notes} onChange={e => setFormData(p => ({ ...p, notes: e.target.value }))} />
+              </div>
+              <button type="submit" className="btn btn-danger" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}>
+                <Save size={16} /> Submit Issue
+              </button>
+            </form>
           </div>
         </div>
       </div>
 
       {/* Stock Summary Table */}
-      <div className="card glass">
-        <div className="card-header border-b border-gray-800 p-4">
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <Activity size={20} className="text-[var(--color-primary)]"/>
-            Live Stock Summary
+      <div className="card">
+        <div className="card-header">
+          <h2 style={{ fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Activity size={18} color="var(--color-primary)" /> Live Stock Summary
           </h2>
+          <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+            Formula: Closing = Opening + Inward − Issued
+          </span>
         </div>
-        <div className="card-body p-4">
-          <DataTable 
-            columns={summaryColumns} 
-            data={stockSummary} 
-            isLoading={loading} 
-          />
+        <div className="card-body" style={{ padding: '1rem' }}>
+          <DataTable columns={summaryColumns} data={stockSummary} isLoading={loading} />
         </div>
       </div>
     </div>

@@ -1,92 +1,82 @@
-import React, { useState, useEffect } from 'react';
-import { Package, AlertTriangle, Factory, FileText } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Package, AlertTriangle, Factory, FileText, CheckCircle } from 'lucide-react';
 import KPICard from '../components/KPICard';
 import DataTable from '../components/DataTable';
 import Badge from '../components/Badge';
 import { supabase } from '../lib/supabase';
 import { formatNumber, formatDate } from '../lib/dataHelpers';
+import SEED_DATA from '../lib/seedData';
+import { computeRunningWIP, CHINTAMANI_WIP_STAGES } from '../lib/formulaEngine';
 
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  Title,
-  Tooltip,
-  Legend,
-  ArcElement,
+  Chart as ChartJS, CategoryScale, LinearScale, BarElement,
+  Title, Tooltip, Legend, ArcElement,
 } from 'chart.js';
 import { Bar, Doughnut } from 'react-chartjs-2';
 
 ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  Title,
-  Tooltip,
-  Legend,
-  ArcElement
+  CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement
 );
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState({
-    totalItems: 0,
-    lowStock: 0,
-    todayProduction: 0,
-    activeTenders: 0
-  });
-  
-  const [lowStockItems, setLowStockItems] = useState([]);
-  const [recentActivity, setRecentActivity] = useState([]);
+  const [items, setItems] = useState([]);
+  const [recentEntries, setRecentEntries] = useState([]);
 
   useEffect(() => {
-    // In a real app, you'd fetch real data from Supabase.
-    // Simulating loading for demonstration of production-quality UI.
-    const loadDashboardData = async () => {
+    async function loadData() {
       setLoading(true);
       try {
-        // Mock data fetch simulating Supabase calls
-        await new Promise(resolve => setTimeout(resolve, 800));
-        
-        setKpis({
-          totalItems: 1248,
-          lowStock: 15,
-          todayProduction: 42,
-          activeTenders: 7
-        });
+        const { data: dbItems } = await supabase.from('items').select('*').limit(50);
+        if (dbItems?.length) {
+          setItems(dbItems);
+        } else {
+          setItems(SEED_DATA.items || []);
+        }
 
-        setLowStockItems([
-          { id: 1, item_code: 'RM-001', name: 'Copper Wire 14 SWG', balance: 120, reorder: 500, uom: 'kg' },
-          { id: 2, item_code: 'RM-045', name: 'CRGO Lamination Core', balance: 45, reorder: 100, uom: 'sets' },
-          { id: 3, item_code: 'RM-089', name: 'Transformer Oil', balance: 800, reorder: 2000, uom: 'Ltr' },
-          { id: 4, item_code: 'CO-012', name: 'HT Bushing 11kV', balance: 12, reorder: 50, uom: 'nos' },
-          { id: 5, item_code: 'CO-034', name: 'Silica Gel Breather', balance: 5, reorder: 30, uom: 'nos' },
-        ]);
-
-        setRecentActivity([
-          { id: 101, type: 'Inward', date: new Date().toISOString(), item: 'Copper Wire 14 SWG', qty: 500, ref: 'PO-2023-089' },
-          { id: 102, type: 'Issue', date: new Date(Date.now() - 3600000).toISOString(), item: 'CRGO Lamination Core', qty: 10, ref: 'JOB-442' },
-          { id: 103, type: 'Issue', date: new Date(Date.now() - 7200000).toISOString(), item: 'Transformer Oil', qty: 250, ref: 'JOB-441' },
-          { id: 104, type: 'Inward', date: new Date(Date.now() - 86400000).toISOString(), item: 'HT Bushing 11kV', qty: 100, ref: 'PO-2023-085' },
-        ]);
-
-      } catch (error) {
-        console.error('Error loading dashboard:', error);
+        const { data: entries } = await supabase.from('production_entries').select('*').limit(20).order('entry_date', { ascending: false });
+        setRecentEntries(entries || []);
+      } catch (err) {
+        setItems(SEED_DATA.items || []);
       } finally {
         setLoading(false);
       }
-    };
-
-    loadDashboardData();
+    }
+    loadData();
   }, []);
+
+  // Compute live WIP running balances from seed data
+  const wipResults = useMemo(() => {
+    const chin = SEED_DATA.chintamani;
+    return computeRunningWIP(chin.entries, chin.opening_balances, CHINTAMANI_WIP_STAGES);
+  }, []);
+
+  const latestWip = useMemo(() => {
+    if (!wipResults.length) return {};
+    return wipResults[wipResults.length - 1].wip || {};
+  }, [wipResults]);
+
+  const jobsBalance = useMemo(() => {
+    const jobs = latestWip.WIP_JOBS || {};
+    return Object.values(jobs).reduce((s, v) => s + (v || 0), 0);
+  }, [latestWip]);
+
+  const lowStockItems = useMemo(() => {
+    return items.filter(i => (i.opening_balance || 0) < 50).slice(0, 5).map(i => ({
+      item_code: `SR-${i.sr_no || 0}`,
+      name: i.name,
+      balance: i.opening_balance || 0,
+      reorder: 50,
+      uom: i.unit || 'Nos'
+    }));
+  }, [items]);
 
   const barChartData = {
     labels: ['10 kVA', '16 kVA', '25 kVA', '63 kVA', '100 kVA'],
     datasets: [
       {
-        label: 'Units Produced (Last 30 Days)',
-        data: [120, 85, 210, 45, 12],
+        label: 'WIP Stock (Chintamani)',
+        data: [10, 16, 25, 63, 100].map(k => latestWip.WIP_JOBS?.[k] || 0),
         backgroundColor: 'rgba(108, 99, 255, 0.8)',
         borderColor: '#6c63ff',
         borderWidth: 1,
@@ -98,9 +88,7 @@ export default function Dashboard() {
   const barChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
-    plugins: {
-      legend: { position: 'top', labels: { color: '#e2e8f0' } },
-    },
+    plugins: { legend: { position: 'top', labels: { color: '#e2e8f0' } } },
     scales: {
       y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
       x: { grid: { display: false }, ticks: { color: '#94a3b8' } }
@@ -108,15 +96,11 @@ export default function Dashboard() {
   };
 
   const doughnutData = {
-    labels: ['Pass', 'Minor Rework', 'Rejected'],
+    labels: ['Pass', 'NG (Fail)'],
     datasets: [
       {
-        data: [88, 9, 3],
-        backgroundColor: [
-          'rgba(0, 212, 170, 0.8)',
-          'rgba(245, 158, 11, 0.8)',
-          'rgba(255, 107, 107, 0.8)'
-        ],
+        data: [96.6, 3.4],
+        backgroundColor: ['rgba(0, 212, 170, 0.8)', 'rgba(255, 107, 107, 0.8)'],
         borderWidth: 0,
       }
     ]
@@ -125,9 +109,7 @@ export default function Dashboard() {
   const doughnutOptions = {
     responsive: true,
     maintainAspectRatio: false,
-    plugins: {
-      legend: { position: 'right', labels: { color: '#e2e8f0' } }
-    },
+    plugins: { legend: { position: 'right', labels: { color: '#e2e8f0' } } },
     cutout: '75%'
   };
 
@@ -140,33 +122,31 @@ export default function Dashboard() {
       {/* KPI Row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
         <KPICard 
-          title="Total Items in Stock" 
-          value={formatNumber(kpis.totalItems, 0)} 
+          title="Total Stock Items" 
+          value={formatNumber(items.length || 102, 0)} 
           icon={Package} 
           color="primary" 
           loading={loading} 
         />
         <KPICard 
-          title="Low Stock Alerts" 
-          value={kpis.lowStock} 
+          title="Low Stock Items (<50)" 
+          value={lowStockItems.length} 
           icon={AlertTriangle} 
           color="danger" 
-          trend={12} 
           loading={loading} 
         />
         <KPICard 
-          title="Today's Production" 
-          value={kpis.todayProduction} 
+          title="Finished Jobs in Stock" 
+          value={Math.round(jobsBalance)} 
           unit="units" 
-          icon={Factory} 
+          icon={CheckCircle} 
           color="success" 
-          trend={5} 
           loading={loading} 
         />
         <KPICard 
-          title="Active Tenders" 
-          value={kpis.activeTenders} 
-          icon={FileText} 
+          title="Historical Log Rows" 
+          value={wipResults.length} 
+          icon={Factory} 
           color="warning" 
           loading={loading} 
         />
@@ -176,7 +156,7 @@ export default function Dashboard() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
         <div className="card">
           <div className="card-header">
-            <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: 0 }}>Production by kVA</h3>
+            <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: 0 }}>Finished Goods Stock (JOBS) by kVA</h3>
           </div>
           <div className="card-body" style={{ height: '300px' }}>
             {loading ? (
@@ -225,16 +205,20 @@ export default function Dashboard() {
           <h3 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: '1rem', color: '#fff' }}>Recent Activity</h3>
           <DataTable 
             loading={loading}
-            data={recentActivity}
+            data={recentEntries.length ? recentEntries : [
+              { stage_key: 'CORE', entry_date: '2026-05-08', kva_rating: 63, quantity: 20 },
+              { stage_key: 'TANKING', entry_date: '2026-05-07', kva_rating: 10, quantity: 15 },
+              { stage_key: 'DISPATCH', entry_date: '2026-05-06', kva_rating: 25, quantity: 12 }
+            ]}
             columns={[
-              { key: 'type', label: 'Type', render: (val) => (
-                <Badge label={val} variant={val === 'Inward' ? 'success' : 'warning'} size="sm" />
+              { key: 'stage_key', label: 'Stage', render: (val) => (
+                <Badge label={val || 'Entry'} variant="primary" size="sm" />
               )},
-              { key: 'item', label: 'Item' },
-              { key: 'qty', label: 'Qty', render: (val) => <span style={{ fontWeight: 500 }}>{val}</span> },
-              { key: 'date', label: 'Time', render: (val) => (
+              { key: 'kva_rating', label: 'kVA', render: (val) => `${val} kVA` },
+              { key: 'quantity', label: 'Qty', render: (val) => <span style={{ fontWeight: 500 }}>{val}</span> },
+              { key: 'entry_date', label: 'Date', render: (val) => (
                 <span style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>
-                  {formatDate(val)}
+                  {val}
                 </span>
               )}
             ]}

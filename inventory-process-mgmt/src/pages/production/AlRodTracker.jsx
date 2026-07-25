@@ -1,221 +1,267 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { Line } from 'react-chartjs-2';
 import KPICard from '../../components/KPICard';
-import { Layers, ArrowDownToLine, ArrowUpFromLine, Activity } from 'lucide-react';
+import { Layers, ArrowDownToLine, ArrowUpFromLine, Activity, Save } from 'lucide-react';
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
+  Chart as ChartJS, CategoryScale, LinearScale, PointElement,
+  LineElement, Title, Tooltip, Legend,
 } from 'chart.js';
+import { calcAlRodBalance, computeAlRodRunningBalance } from '../../lib/formulaEngine';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
 
+// Opening balances extracted from Al rod sheet (Row 3: col B = 2296 kg Al Wire Rod)
+const AL_ROD_OPENING = {
+  'Raw Rod': 2296,
+  'LV BARE': 0,
+  'HV Bare Wire': 0,
+};
+
+const WIRE_TYPES  = ['Raw Rod', 'LV BARE', 'HV Bare Wire'];
+const ENTRY_TYPES = ['Receipt', 'Consumption', 'Dispatch'];
+
+const KVA_RATINGS = [10, 16, 25, 63, 100, 200];
+
 export default function AlRodTracker() {
-  const [entries, setEntries] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [entries, setEntries]   = useState([]);
+  const [loading, setLoading]   = useState(true);
+  const [activeWire, setActiveWire] = useState('Raw Rod');
   const [formData, setFormData] = useState({
     entry_type: 'Receipt',
-    wire_type: 'Raw Rod',
+    wire_type:  'Raw Rod',
     kva_rating: '',
-    date: new Date().toISOString().split('T')[0],
-    quantity: '',
-    notes: ''
+    date:       new Date().toISOString().split('T')[0],
+    quantity_kg: '',
+    notes:      '',
   });
 
-  const [kpis, setKpis] = useState({ received: 0, consumed: 0, stock: 0, dispatched: 0 });
-
-  useEffect(() => {
-    fetchEntries();
-  }, []);
+  useEffect(() => { fetchEntries(); }, []);
 
   const fetchEntries = async () => {
     setLoading(true);
     try {
-      // Assuming a table al_rod_entries exists
       const { data, error } = await supabase
         .from('al_rod_entries')
         .select('*')
-        .order('date', { ascending: false });
-
-      if (error && error.code !== '42P01') {
-        console.error('Error:', error);
-      } else {
-        const d = data || [];
-        setEntries(d);
-        
-        let r = 0, c = 0, dist = 0;
-        d.forEach(e => {
-          if (e.entry_type === 'Receipt') r += e.quantity;
-          if (e.entry_type === 'Consumption') c += e.quantity;
-          if (e.entry_type === 'Dispatch') dist += e.quantity;
-        });
-        
-        setKpis({
-          received: r,
-          consumed: c,
-          dispatched: dist,
-          stock: r - c - dist
-        });
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
+        .order('date', { ascending: true });
+      if (!error) setEntries(data || []);
+    } catch { setEntries([]); }
+    finally { setLoading(false); }
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
     try {
       const { error } = await supabase.from('al_rod_entries').insert([{
-        entry_type: formData.entry_type,
-        wire_type: formData.wire_type,
-        kva_rating: formData.kva_rating ? parseInt(formData.kva_rating) : null,
-        date: formData.date,
-        quantity: parseFloat(formData.quantity),
-        notes: formData.notes
+        entry_type:  formData.entry_type,
+        wire_type:   formData.wire_type,
+        kva_rating:  formData.kva_rating ? parseInt(formData.kva_rating) : null,
+        date:        formData.date,
+        quantity_kg: parseFloat(formData.quantity_kg),
+        notes:       formData.notes,
       }]);
       if (error) throw error;
-      setFormData({ ...formData, quantity: '', notes: '' });
+      setFormData({ ...formData, quantity_kg: '', notes: '' });
       fetchEntries();
     } catch (err) {
-      console.error('Save error:', err);
-      alert('Failed to save entry. Check if table exists.');
+      alert('Failed to save: ' + err.message);
     }
   };
 
-  const chartData = {
-    labels: entries.slice(0, 10).reverse().map(e => e.date),
-    datasets: [
-      {
-        label: 'Stock Trend',
-        data: entries.slice(0, 10).reverse().map((e, i, arr) => {
-          // Dummy calculation for stock trend
-          return 1000 + (Math.random() * 500);
-        }),
+  // ── Formula: running balance per wire type ───────────────────────────────────
+  // Formula: stock[n] = stock[n-1] + receipt[n] - consumption[n] - dispatch[n]
+  const wireEntries = useMemo(() => {
+    const filtered = entries.filter(e => e.wire_type === activeWire);
+    const opening  = AL_ROD_OPENING[activeWire] || 0;
+    return computeAlRodRunningBalance(filtered, opening);
+  }, [entries, activeWire]);
+
+  // KPIs per active wire type
+  const kpis = useMemo(() => {
+    const opening = AL_ROD_OPENING[activeWire] || 0;
+    let received = 0, consumed = 0, dispatched = 0;
+    wireEntries.forEach(e => {
+      if (e.entry_type === 'Receipt')     received  += e.quantity_kg || 0;
+      if (e.entry_type === 'Consumption') consumed  += e.quantity_kg || 0;
+      if (e.entry_type === 'Dispatch')    dispatched += e.quantity_kg || 0;
+    });
+    return { received, consumed, dispatched, stock: opening + received - consumed - dispatched };
+  }, [wireEntries, activeWire]);
+
+  // Trend chart data
+  const chartData = useMemo(() => {
+    const recent = wireEntries.slice(-30);
+    return {
+      labels: recent.map(e => e.date),
+      datasets: [{
+        label: `${activeWire} Stock (kg)`,
+        data:   recent.map(e => +(e.runningBalance || 0).toFixed(2)),
         borderColor: '#00d4aa',
-        backgroundColor: 'rgba(0, 212, 170, 0.2)',
-        tension: 0.4
-      }
-    ]
+        backgroundColor: 'rgba(0,212,170,0.12)',
+        tension: 0.4,
+        pointRadius: 3,
+        fill: true,
+      }],
+    };
+  }, [wireEntries, activeWire]);
+
+  const chartOptions = {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => `${ctx.raw} kg` } } },
+    scales: {
+      x: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#888', maxTicksLimit: 10 } },
+      y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#888' } },
+    },
   };
 
+  const wireTabStyle = (wt) => ({
+    padding: '0.35rem 0.875rem',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '0.75rem',
+    fontWeight: 500,
+    cursor: 'pointer',
+    border: 'none',
+    fontFamily: 'inherit',
+    transition: 'all 0.15s',
+    backgroundColor: activeWire === wt ? 'var(--color-primary)' : 'var(--color-elevated)',
+    color: activeWire === wt ? '#fff' : 'var(--color-text-secondary)',
+  });
+
   return (
-    <div className="page-container space-y-6">
-      <div className="page-header">
-        <h1 className="page-title text-2xl font-bold flex items-center gap-2">
-          <Layers className="text-primary" /> Aluminium Rod Tracker
-        </h1>
+    <div className="page-container">
+      <div className="page-header" style={{ marginBottom: '1.5rem' }}>
+        <div>
+          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Layers size={24} color="var(--color-primary)" /> Aluminium Rod Tracker
+          </h1>
+          <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+            Running stock balance · Formula: stock = opening + receipts − consumption − dispatch
+          </p>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
-        <KPICard title="Total Received" value={`${kpis.received} kg`} icon={ArrowDownToLine} color="success" loading={loading} />
-        <KPICard title="Total Consumed" value={`${kpis.consumed} kg`} icon={Activity} color="warning" loading={loading} />
-        <KPICard title="Dispatched" value={`${kpis.dispatched} kg`} icon={ArrowUpFromLine} color="danger" loading={loading} />
-        <KPICard title="Current Stock" value={`${kpis.stock} kg`} icon={Layers} color="primary" loading={loading} />
+      {/* Wire type tabs */}
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
+        {WIRE_TYPES.map(wt => (
+          <button key={wt} style={wireTabStyle(wt)} onClick={() => setActiveWire(wt)}>{wt}</button>
+        ))}
+        <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--color-text-muted)', alignSelf: 'center' }}>
+          Opening balance (2025-03-31): <strong style={{ color: 'var(--color-text)' }}>{AL_ROD_OPENING[activeWire]} kg</strong>
+        </span>
+      </div>
+
+      {/* KPI Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+        <KPICard title="Total Received"  value={`${kpis.received.toFixed(1)} kg`}   icon={ArrowDownToLine} color="success"  loading={loading} />
+        <KPICard title="Total Consumed"  value={`${kpis.consumed.toFixed(1)} kg`}   icon={Activity}        color="warning"  loading={loading} />
+        <KPICard title="Dispatched"      value={`${kpis.dispatched.toFixed(1)} kg`} icon={ArrowUpFromLine} color="danger"   loading={loading} />
+        <KPICard title="Current Stock"   value={`${kpis.stock.toFixed(1)} kg`}      icon={Layers}          color="primary"  loading={loading} />
       </div>
 
       <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'flex-start' }}>
-        <div className="card p-4" style={{ flex: 2 }}>
-          <h3 className="font-bold mb-4">Stock Trend</h3>
-          <div className="h-64">
-            <Line data={chartData} options={{ responsive: true, maintainAspectRatio: false }} />
+
+        {/* Chart */}
+        <div className="card" style={{ flex: 2 }}>
+          <div className="card-header"><h3 style={{ fontWeight: 600, margin: 0 }}>Stock Trend — {activeWire}</h3></div>
+          <div style={{ padding: '1rem', height: '220px' }}>
+            <Line data={chartData} options={chartOptions} />
           </div>
         </div>
 
-        <div className="card p-4" style={{ flex: 1, minWidth: '280px' }}>
-          <h3 className="font-bold mb-4">Add Entry</h3>
-          <form onSubmit={handleSave} className="space-y-3">
-            <div className="form-group">
-              <label className="label">Entry Type</label>
-              <select className="select w-full" value={formData.entry_type} onChange={e => setFormData({...formData, entry_type: e.target.value})}>
-                <option>Receipt</option>
-                <option>Consumption</option>
-                <option>Dispatch</option>
-              </select>
-            </div>
-            
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+        {/* Add Entry form */}
+        <div className="card" style={{ flex: 1, minWidth: '280px' }}>
+          <div className="card-header"><h3 style={{ fontWeight: 600, margin: 0 }}>Add Entry</h3></div>
+          <div className="card-body">
+            <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
               <div className="form-group">
-                <label className="label">Wire Type</label>
-                <select className="select" value={formData.wire_type} onChange={e => setFormData({...formData, wire_type: e.target.value})}>
-                  <option>Raw Rod</option>
-                  <option>LV BARE</option>
-                  <option>HV BARE</option>
+                <label className="label">Entry Type</label>
+                <select className="select" value={formData.entry_type} onChange={e => setFormData({ ...formData, entry_type: e.target.value })}>
+                  {ENTRY_TYPES.map(t => <option key={t}>{t}</option>)}
                 </select>
               </div>
-              <div className="form-group">
-                <label className="label">kVA</label>
-                <input type="number" className="input" placeholder="e.g. 63" value={formData.kva_rating} onChange={e => setFormData({...formData, kva_rating: e.target.value})} disabled={formData.entry_type !== 'Consumption'} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="form-group">
+                  <label className="label">Wire Type</label>
+                  <select className="select" value={formData.wire_type} onChange={e => setFormData({ ...formData, wire_type: e.target.value })}>
+                    {WIRE_TYPES.map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="label">kVA</label>
+                  <select className="select" value={formData.kva_rating} onChange={e => setFormData({ ...formData, kva_rating: e.target.value })}
+                    disabled={formData.entry_type !== 'Consumption'}>
+                    <option value="">—</option>
+                    {KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}
+                  </select>
+                </div>
               </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-              <div className="form-group">
-                <label className="label">Date</label>
-                <input type="date" className="input" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} required />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="form-group">
+                  <label className="label">Date</label>
+                  <input type="date" className="input" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} required />
+                </div>
+                <div className="form-group">
+                  <label className="label">Qty (kg)</label>
+                  <input type="number" step="0.01" min="0" className="input" value={formData.quantity_kg} onChange={e => setFormData({ ...formData, quantity_kg: e.target.value })} required />
+                </div>
               </div>
               <div className="form-group">
-                <label className="label">Qty (kg)</label>
-                <input type="number" step="0.01" className="input" value={formData.quantity} onChange={e => setFormData({...formData, quantity: e.target.value})} required />
+                <label className="label">Notes</label>
+                <input type="text" className="input" value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} />
               </div>
-            </div>
-            
-            <div className="form-group">
-              <label className="label">Notes</label>
-              <input type="text" className="input w-full" value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})} />
-            </div>
-
-            <button type="submit" className="btn btn-primary w-full mt-2">Save Entry</button>
-          </form>
+              <button type="submit" className="btn btn-primary" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}>
+                <Save size={16} /> Save Entry
+              </button>
+            </form>
+          </div>
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header p-4 border-b border-gray-800">
-          <h3 className="font-bold">Recent Entries</h3>
+      {/* Running balance table */}
+      <div className="card" style={{ marginTop: '1.5rem' }}>
+        <div className="card-header">
+          <h3 style={{ fontWeight: 600, margin: 0 }}>Running Balance — {activeWire}</h3>
+          <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{wireEntries.length} entries</span>
         </div>
-        <div className="card-body p-0 overflow-auto max-h-96 custom-scrollbar">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-gray-400 uppercase bg-gray-900">
+        <div style={{ overflowX: 'auto', maxHeight: '380px', overflowY: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead style={{ position: 'sticky', top: 0, zIndex: 3 }}>
               <tr>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Type</th>
-                <th className="px-4 py-3">Wire Type</th>
-                <th className="px-4 py-3">kVA</th>
-                <th className="px-4 py-3 text-right">Quantity (kg)</th>
-                <th className="px-4 py-3">Notes</th>
+                {['Date', 'Type', 'kVA', 'Qty (kg)', 'Running Balance', 'Notes'].map(h => (
+                  <th key={h} style={{ padding: '0.65rem 1rem', textAlign: h === 'Qty (kg)' || h === 'Running Balance' ? 'right' : 'left', background: 'var(--color-elevated)', color: 'var(--color-text-muted)', fontSize: '0.7rem', textTransform: 'uppercase' }}>{h}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {entries.map(e => (
-                <tr key={e.id} className="border-b border-gray-800 hover:bg-gray-800/50">
-                  <td className="px-4 py-2">{e.date}</td>
-                  <td className="px-4 py-2">
-                    <span className={`px-2 py-1 rounded text-xs font-bold ${e.entry_type === 'Receipt' ? 'bg-success/20 text-success' : e.entry_type === 'Consumption' ? 'bg-warning/20 text-warning' : 'bg-danger/20 text-danger'}`}>
-                      {e.entry_type}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2">{e.wire_type}</td>
-                  <td className="px-4 py-2">{e.kva_rating || '-'}</td>
-                  <td className="px-4 py-2 text-right font-medium">{e.quantity.toFixed(2)}</td>
-                  <td className="px-4 py-2 text-gray-400">{e.notes}</td>
-                </tr>
-              ))}
+              {wireEntries.slice().reverse().map((e, i) => {
+                const typeColor = e.entry_type === 'Receipt' ? 'var(--color-success)' : e.entry_type === 'Consumption' ? 'var(--color-warning)' : 'var(--color-danger)';
+                const typeBg    = e.entry_type === 'Receipt' ? 'rgba(0,212,170,0.1)' : e.entry_type === 'Consumption' ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)';
+                return (
+                  <tr key={i} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                    <td style={{ padding: '0.5rem 1rem', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>{e.date}</td>
+                    <td style={{ padding: '0.5rem 1rem' }}>
+                      <span style={{ display: 'inline-block', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-md)', background: typeBg, color: typeColor, fontWeight: 600, fontSize: '0.75rem' }}>
+                        {e.entry_type}
+                      </span>
+                    </td>
+                    <td style={{ padding: '0.5rem 1rem', color: 'var(--color-text-muted)' }}>{e.kva_rating || '—'}</td>
+                    <td style={{ padding: '0.5rem 1rem', textAlign: 'right', fontWeight: 600 }}>{(e.quantity_kg || 0).toFixed(2)}</td>
+                    <td style={{ padding: '0.5rem 1rem', textAlign: 'right' }}>
+                      <span style={{ fontWeight: 700, color: (e.runningBalance || 0) < 500 ? 'var(--color-warning)' : 'var(--color-primary)' }}>
+                        {(e.runningBalance || 0).toFixed(2)}
+                      </span>
+                    </td>
+                    <td style={{ padding: '0.5rem 1rem', color: 'var(--color-text-muted)', fontSize: '0.8rem' }}>{e.notes || '—'}</td>
+                  </tr>
+                );
+              })}
+              {wireEntries.length === 0 && (
+                <tr><td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                  No entries yet — opening balance: {AL_ROD_OPENING[activeWire]} kg
+                </td></tr>
+              )}
             </tbody>
-            <tfoot className="bg-gray-900 font-bold">
-              <tr>
-                <td colSpan="4" className="px-4 py-3 text-right">Running Balance:</td>
-                <td className="px-4 py-3 text-right text-primary">{kpis.stock.toFixed(2)} kg</td>
-                <td></td>
-              </tr>
-            </tfoot>
           </table>
         </div>
       </div>
