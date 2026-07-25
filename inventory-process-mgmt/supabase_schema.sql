@@ -129,21 +129,8 @@ CREATE TABLE issue_entries (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- ============================================================
--- PRODUCTION MODULE
--- ============================================================
-CREATE TABLE production_entries (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE,
-  production_line_id UUID REFERENCES production_lines(id),
-  process_stage_id UUID REFERENCES process_stages(id),
-  kva_rating_id UUID REFERENCES kva_ratings(id),
-  entry_date DATE NOT NULL,
-  quantity INTEGER NOT NULL DEFAULT 0,
-  notes TEXT,
-  created_by UUID REFERENCES profiles(id),
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
+
+
 
 -- Aluminium Wire Rod Tracking
 CREATE TABLE al_rod_entries (
