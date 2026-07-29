@@ -9,36 +9,36 @@ const SEED_DATA = {
         "100": 0.0
       },
       "WIP_LV_BARE": {
-        "10": 81.29523809523809,
+        "10": 81.2952381,
         "16": 0.0,
         "25": 0.0,
         "63": 61.232,
         "100": 0.0
       },
       "WIP_LV_DPC": {
-        "10": 1.5454545454545454,
+        "10": 1.54545455,
         "16": 0.0,
         "25": 115.875,
         "63": 46.94,
         "100": 0.0
       },
       "WIP_LV_WDG": {
-        "10": 408.6666666666667,
-        "16": 312.6666666666667,
+        "10": 408.66666667,
+        "16": 312.66666667,
         "25": 0.0,
-        "63": 90.33333333333333,
+        "63": 90.33333333,
         "100": 0.0
       },
       "WIP_HV_SEM": {
-        "10": 280.7837837837838,
-        "16": 89.81764705882354,
+        "10": 280.78378378,
+        "16": 89.81764706,
         "25": 0.0,
-        "63": 168.84494382022473,
+        "63": 168.84494382,
         "100": 0.0
       },
       "WIP_HV_WDG": {
-        "10": 15.833333333333334,
-        "16": 40.583333333333336,
+        "10": 15.83333333,
+        "16": 40.58333333,
         "25": 0.0,
         "63": 34.25,
         "100": 0.0
@@ -65,132 +65,44 @@ const SEED_DATA = {
         "100": 0.0
       }
     },
-    "entries": [
-      {
-        "date": "2025-11-05",
-        "production_line": "Chintamani",
-        "stages": {
-          "CORE": {
-            "10": 19.0,
-            "16": 39.0,
-            "25": 0.0,
-            "63": 28.0,
-            "100": 0.0
-          },
-          "LV_BARE": {
-            "10": 81.29523809523809,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 61.232,
-            "100": 0.0
-          },
-          "LV_DPC": {
-            "10": 1.5454545454545454,
-            "16": 0.0,
-            "25": 115.875,
-            "63": 46.94,
-            "100": 0.0
-          },
-          "LV_WINDING": {
-            "10": 408.6666666666667,
-            "16": 312.6666666666667,
-            "25": 0.0,
-            "63": 90.33333333333333,
-            "100": 0.0
-          },
-          "HV_WIRE_SEM": {
-            "10": 280.7837837837838,
-            "16": 89.81764705882354,
-            "25": 0.0,
-            "63": 168.84494382022473,
-            "100": 0.0
-          },
-          "HV_WINDING": {
-            "10": 15.833333333333334,
-            "16": 40.583333333333336,
-            "25": 0.0,
-            "63": 34.25,
-            "100": 0.0
-          },
-          "CORE_COIL_ASSEMBLY": {
-            "10": 25.0,
-            "16": 42.0,
-            "25": 0.0,
-            "63": 20.0,
-            "100": 0.0
-          },
-          "MS_PLATE_BEND": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "MS_TANK": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "TANKING": {
-            "10": 805.0,
-            "16": 230.0,
-            "25": 0.0,
-            "63": 85.0,
-            "100": 0.0
-          },
-          "CORE_SUMESH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "LV_DPC_SUMESH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "LV_WDG_SUMESH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "HV_SEM_SUMESH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "HV_WDG_SUMESH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "TANK_SUMESH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "DISPATCH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          }
+    "adjustments": {
+      "2025-11-12": {
+        "WIP_JOBS": {
+          "10": 68.0
         }
       },
+      "2025-11-14": {
+        "WIP_JOBS": {
+          "10": 66.0
+        }
+      },
+      "2025-11-18": {
+        "WIP_JOBS": {
+          "10": 83.0
+        }
+      },
+      "2025-11-19": {
+        "WIP_JOBS": {
+          "10": 34.0
+        }
+      },
+      "2025-11-20": {
+        "WIP_JOBS": {
+          "10": 66.0
+        }
+      },
+      "2025-11-21": {
+        "WIP_JOBS": {
+          "10": 27.0
+        }
+      },
+      "2025-11-24": {
+        "WIP_JOBS": {
+          "10": 34.0
+        }
+      }
+    },
+    "entries": [
       {
         "date": "2025-11-06",
         "production_line": "Chintamani",
@@ -225,9 +137,9 @@ const SEED_DATA = {
           },
           "HV_WIRE_SEM": {
             "10": 0.0,
-            "16": 29.58235294117647,
+            "16": 29.58235294,
             "25": 0.0,
-            "63": 13.074157303370786,
+            "63": 13.0741573,
             "100": 0.0
           },
           "HV_WINDING": {
@@ -328,8 +240,8 @@ const SEED_DATA = {
             "100": 0.0
           },
           "LV_BARE": {
-            "10": 41.80952380952381,
-            "16": 49.411764705882355,
+            "10": 41.80952381,
+            "16": 49.41176471,
             "25": 0.0,
             "63": 0.0,
             "100": 0.0
@@ -345,21 +257,21 @@ const SEED_DATA = {
             "10": 0.0,
             "16": 0.0,
             "25": 0.0,
-            "63": 34.333333333333336,
+            "63": 34.33333333,
             "100": 0.0
           },
           "HV_WIRE_SEM": {
             "10": 0.0,
-            "16": 26.676470588235293,
+            "16": 26.67647059,
             "25": 0.0,
-            "63": 18.820224719101123,
+            "63": 18.82022472,
             "100": 0.0
           },
           "HV_WINDING": {
             "10": 0.0,
             "16": 36.25,
             "25": 0.0,
-            "63": 29.416666666666668,
+            "63": 29.41666667,
             "100": 0.0
           },
           "CORE_COIL_ASSEMBLY": {
@@ -454,34 +366,34 @@ const SEED_DATA = {
           },
           "LV_BARE": {
             "10": 0.0,
-            "16": 75.16470588235293,
+            "16": 75.16470588,
             "25": 0.0,
             "63": 0.0,
-            "100": 10.473417721518986
+            "100": 10.47341772
           },
           "LV_DPC": {
-            "10": 63.60909090909092,
+            "10": 63.60909091,
             "16": 0.0,
             "25": 0.0,
-            "63": 14.392000000000001,
+            "63": 14.392,
             "100": 0.0
           },
           "LV_WINDING": {
             "10": 17.0,
             "16": 0.0,
             "25": 0.0,
-            "63": 26.666666666666668,
+            "63": 26.66666667,
             "100": 0.0
           },
           "HV_WIRE_SEM": {
             "10": 0.0,
-            "16": 27.223529411764705,
+            "16": 27.22352941,
             "25": 0.0,
-            "63": 16.29887640449438,
+            "63": 16.2988764,
             "100": 0.0
           },
           "HV_WINDING": {
-            "10": 12.166666666666666,
+            "10": 12.16666667,
             "16": 41.25,
             "25": 0.0,
             "63": 11.0,
@@ -525,7 +437,7 @@ const SEED_DATA = {
           "LV_DPC_SUMESH": {
             "10": 0.0,
             "16": 0.0,
-            "25": 23.166666666666668,
+            "25": 23.16666667,
             "63": 0.0,
             "100": 0.0
           },
@@ -582,31 +494,31 @@ const SEED_DATA = {
             "16": 0.0,
             "25": 0.0,
             "63": 0.0,
-            "100": 30.726582278481015
+            "100": 30.72658228
           },
           "LV_DPC": {
-            "10": 56.89090909090908,
+            "10": 56.89090909,
             "16": 0.0,
             "25": 0.0,
-            "63": 12.694117647058823,
+            "63": 12.69411765,
             "100": 0.0
           },
           "LV_WINDING": {
-            "10": 56.333333333333336,
+            "10": 56.33333333,
             "16": 0.0,
             "25": 0.0,
-            "63": 8.666666666666666,
+            "63": 8.66666667,
             "100": 0.0
           },
           "HV_WIRE_SEM": {
             "10": 0.0,
-            "16": 29.03529411764706,
+            "16": 29.03529412,
             "25": 0.0,
-            "63": 6.561797752808989,
+            "63": 6.56179775,
             "100": 0.0
           },
           "HV_WINDING": {
-            "10": 29.333333333333332,
+            "10": 29.33333333,
             "16": 33.25,
             "25": 0.0,
             "63": 0.0,
@@ -1400,7 +1312,7 @@ const SEED_DATA = {
           "LV_DPC_SUMESH": {
             "10": 0.0,
             "16": 0.0,
-            "25": 80.58333333333333,
+            "25": 80.58333333,
             "63": 0.0,
             "100": 65.425
           },
@@ -2291,7 +2203,7 @@ const SEED_DATA = {
             "16": 0.0,
             "25": 0.0,
             "63": 0.0,
-            "100": 33.02571428571429
+            "100": 33.02571429
           },
           "HV_WDG_SUMESH": {
             "10": 0.0,
@@ -2666,7 +2578,7 @@ const SEED_DATA = {
             "16": 0.0,
             "25": 0.0,
             "63": 0.0,
-            "100": 18.242857142857144
+            "100": 18.24285714
           },
           "HV_WDG_SUMESH": {
             "10": 10.0,
@@ -3541,7 +3453,7 @@ const SEED_DATA = {
             "16": 0.0,
             "25": 0.0,
             "63": 0.0,
-            "100": 42.357142857142854
+            "100": 42.35714286
           },
           "HV_WDG_SUMESH": {
             "10": 5.0,
@@ -23193,7 +23105,7 @@ const SEED_DATA = {
       }
     ],
     "date_range": [
-      "2025-11-05",
+      "2025-11-06",
       "2026-05-08"
     ]
   },
@@ -23243,61 +23155,6 @@ const SEED_DATA = {
       }
     },
     "entries": [
-      {
-        "date": "2025-03-31",
-        "production_line": "Sumesh Engineers",
-        "stages": {
-          "CORE": {
-            "10": 33.0,
-            "16": 0.0,
-            "25": 44.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "LV_WINDING": {
-            "10": 25.0,
-            "16": 0.0,
-            "25": 112.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "HV_WINDING": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 320.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "ASSEMBLY": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 117.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "TANK": {
-            "10": 19.0,
-            "16": 0.0,
-            "25": 33.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "TANKING": {
-            "10": 6.0,
-            "16": 0.0,
-            "25": 132.0,
-            "63": 0.0,
-            "100": 0.0
-          },
-          "DISPATCH": {
-            "10": 0.0,
-            "16": 0.0,
-            "25": 0.0,
-            "63": 0.0,
-            "100": 0.0
-          }
-        }
-      },
       {
         "date": "2025-04-01",
         "production_line": "Sumesh Engineers",
@@ -28360,7 +28217,7 @@ const SEED_DATA = {
       }
     ],
     "date_range": [
-      "2025-03-31",
+      "2025-04-01",
       "2025-07-01"
     ]
   },
@@ -28371,7 +28228,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 2,
@@ -28379,7 +28236,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 3,
@@ -28387,7 +28244,7 @@ const SEED_DATA = {
       "description": "10x40 + 12x40",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 4,
@@ -28395,7 +28252,7 @@ const SEED_DATA = {
       "description": "10x40 + 12x40",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 7,
@@ -28403,7 +28260,7 @@ const SEED_DATA = {
       "description": "SET OF 19",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 8,
@@ -28411,7 +28268,7 @@ const SEED_DATA = {
       "description": "80 X 50 X 5 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 9,
@@ -28419,7 +28276,7 @@ const SEED_DATA = {
       "description": "140 X 65 X 8 MM  (200 KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 10,
@@ -28427,7 +28284,7 @@ const SEED_DATA = {
       "description": "185 X 67 X 10  (500 KVA )",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 12,
@@ -28435,7 +28292,7 @@ const SEED_DATA = {
       "description": "200/315 KVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 13,
@@ -28443,7 +28300,7 @@ const SEED_DATA = {
       "description": "NAYNOL",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 15,
@@ -28451,7 +28308,7 @@ const SEED_DATA = {
       "description": "185 X 67 X 10",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 16,
@@ -28459,7 +28316,7 @@ const SEED_DATA = {
       "description": "140 X 65 X 8 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 17,
@@ -28467,7 +28324,7 @@ const SEED_DATA = {
       "description": "80 X 50 X 10MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 19,
@@ -28475,7 +28332,7 @@ const SEED_DATA = {
       "description": "3/8\" X 1 1/2\"",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 20,
@@ -28483,7 +28340,7 @@ const SEED_DATA = {
       "description": "1/2\" X 3\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 21,
@@ -28491,7 +28348,7 @@ const SEED_DATA = {
       "description": "1/2\" X 4\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 22,
@@ -28499,7 +28356,7 @@ const SEED_DATA = {
       "description": "1/2\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 23,
@@ -28507,7 +28364,7 @@ const SEED_DATA = {
       "description": "1/2\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 24,
@@ -28515,7 +28372,7 @@ const SEED_DATA = {
       "description": "3/8 X3",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 25,
@@ -28523,7 +28380,7 @@ const SEED_DATA = {
       "description": "3/8\" X 1 1/2\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 26,
@@ -28531,7 +28388,7 @@ const SEED_DATA = {
       "description": "3/8\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 27,
@@ -28539,7 +28396,7 @@ const SEED_DATA = {
       "description": "3/8\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 28,
@@ -28547,7 +28404,7 @@ const SEED_DATA = {
       "description": "5/16\"",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 29,
@@ -28555,7 +28412,7 @@ const SEED_DATA = {
       "description": "10-100kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 30,
@@ -28563,7 +28420,7 @@ const SEED_DATA = {
       "description": "10-500kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 31,
@@ -28571,7 +28428,7 @@ const SEED_DATA = {
       "description": "200 KVA/315kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 33,
@@ -28579,7 +28436,7 @@ const SEED_DATA = {
       "description": "500kVA",
       "unit": "Set",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 34,
@@ -28587,7 +28444,7 @@ const SEED_DATA = {
       "description": "10-500kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 35,
@@ -28595,7 +28452,7 @@ const SEED_DATA = {
       "description": "10-100kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 36,
@@ -28603,7 +28460,7 @@ const SEED_DATA = {
       "description": "200-315kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 38,
@@ -28611,7 +28468,7 @@ const SEED_DATA = {
       "description": "500kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 39,
@@ -28619,7 +28476,7 @@ const SEED_DATA = {
       "description": "LV",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 40,
@@ -28627,7 +28484,7 @@ const SEED_DATA = {
       "description": "HV",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 42,
@@ -28635,7 +28492,7 @@ const SEED_DATA = {
       "description": "200-500kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 44,
@@ -28643,7 +28500,7 @@ const SEED_DATA = {
       "description": "315kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 45,
@@ -28651,7 +28508,7 @@ const SEED_DATA = {
       "description": "500kVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 48,
@@ -28659,7 +28516,7 @@ const SEED_DATA = {
       "description": "10x35, 12x35",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 49,
@@ -28667,7 +28524,7 @@ const SEED_DATA = {
       "description": "10x35, 12x35",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 50,
@@ -28675,7 +28532,7 @@ const SEED_DATA = {
       "description": "10x35, 12x35",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 56,
@@ -28683,7 +28540,7 @@ const SEED_DATA = {
       "description": "725 X 335 X 40 X 5 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 57,
@@ -28691,7 +28548,7 @@ const SEED_DATA = {
       "description": "755 X 350 X 40  & 745 X 340 X 40",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 58,
@@ -28699,7 +28556,7 @@ const SEED_DATA = {
       "description": "945 X 410 X 40 X 5 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 59,
@@ -28707,7 +28564,7 @@ const SEED_DATA = {
       "description": "975 X 420 X 40 & 890 X 340 X 40",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 60,
@@ -28715,7 +28572,7 @@ const SEED_DATA = {
       "description": "1075 X 400 X 40 X 6 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 69,
@@ -28723,7 +28580,7 @@ const SEED_DATA = {
       "description": "FOR (10/16/25KVA) P",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 70,
@@ -28731,7 +28588,7 @@ const SEED_DATA = {
       "description": "FOR (10/16/25KVA) CR",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 71,
@@ -28739,7 +28596,7 @@ const SEED_DATA = {
       "description": "FOR (10/16/25KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 72,
@@ -28747,7 +28604,7 @@ const SEED_DATA = {
       "description": "FOR (10/16/25KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 73,
@@ -28755,7 +28612,7 @@ const SEED_DATA = {
       "description": "63KVA  P",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 74,
@@ -28763,7 +28620,7 @@ const SEED_DATA = {
       "description": "63KVA CR",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 75,
@@ -28771,7 +28628,7 @@ const SEED_DATA = {
       "description": "FOR (63KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 76,
@@ -28779,7 +28636,7 @@ const SEED_DATA = {
       "description": "FOR (63 KVA )",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 77,
@@ -28787,7 +28644,7 @@ const SEED_DATA = {
       "description": "FOR (100 KVA )  P",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 78,
@@ -28795,7 +28652,7 @@ const SEED_DATA = {
       "description": "FOR (100 KVA )  CR",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 79,
@@ -28803,7 +28660,7 @@ const SEED_DATA = {
       "description": "FOR (100 KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 80,
@@ -28811,7 +28668,7 @@ const SEED_DATA = {
       "description": "FOR (100 KVA )",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 81,
@@ -28819,7 +28676,7 @@ const SEED_DATA = {
       "description": "200 KVA (P)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 82,
@@ -28827,7 +28684,7 @@ const SEED_DATA = {
       "description": "200 KVA (CR)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 83,
@@ -28835,7 +28692,7 @@ const SEED_DATA = {
       "description": "FOR (200 KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 84,
@@ -28843,7 +28700,7 @@ const SEED_DATA = {
       "description": "FOR (200 KVA)",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 85,
@@ -28851,7 +28708,7 @@ const SEED_DATA = {
       "description": "315 KVA",
       "unit": "Set",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 86,
@@ -28859,7 +28716,7 @@ const SEED_DATA = {
       "description": "500 KVA",
       "unit": "Set",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 87,
@@ -28867,7 +28724,7 @@ const SEED_DATA = {
       "description": "4 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 88,
@@ -28875,7 +28732,7 @@ const SEED_DATA = {
       "description": "8 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 89,
@@ -28883,7 +28740,7 @@ const SEED_DATA = {
       "description": "35 X 40",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 90,
@@ -28891,7 +28748,7 @@ const SEED_DATA = {
       "description": "40 X 40",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 94,
@@ -28899,7 +28756,7 @@ const SEED_DATA = {
       "description": "1\"/3\"",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 96,
@@ -28907,7 +28764,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 97,
@@ -28915,7 +28772,7 @@ const SEED_DATA = {
       "description": "3/8'' x 1''",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 98,
@@ -28923,7 +28780,7 @@ const SEED_DATA = {
       "description": "12 X 720",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 100,
@@ -28931,7 +28788,7 @@ const SEED_DATA = {
       "description": "12 x 370",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 101,
@@ -28939,7 +28796,7 @@ const SEED_DATA = {
       "description": "M 12 X 430",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 102,
@@ -28947,7 +28804,7 @@ const SEED_DATA = {
       "description": "M 12 x 580",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 103,
@@ -28955,7 +28812,7 @@ const SEED_DATA = {
       "description": "M 12 X 800",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 104,
@@ -28963,7 +28820,7 @@ const SEED_DATA = {
       "description": "M 16 X 675",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 105,
@@ -28971,7 +28828,7 @@ const SEED_DATA = {
       "description": "10 KVA",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 106,
@@ -28979,7 +28836,7 @@ const SEED_DATA = {
       "description": "10 KVA",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 107,
@@ -28987,7 +28844,7 @@ const SEED_DATA = {
       "description": "10 KVA HV",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 108,
@@ -28995,7 +28852,7 @@ const SEED_DATA = {
       "description": "10 KVA",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 109,
@@ -29003,7 +28860,7 @@ const SEED_DATA = {
       "description": "260 X 185 X 1 MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 110,
@@ -29011,7 +28868,7 @@ const SEED_DATA = {
       "description": "260 X 112  X 1.5 MM",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 111,
@@ -29019,7 +28876,7 @@ const SEED_DATA = {
       "description": "365 MM X  215 MM X 1.5 MM THK.",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 112,
@@ -29027,7 +28884,7 @@ const SEED_DATA = {
       "description": "270 MM X  197 MM X 1 MM THK.",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 113,
@@ -29035,7 +28892,7 @@ const SEED_DATA = {
       "description": "270X197X1MM",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 114,
@@ -29043,7 +28900,7 @@ const SEED_DATA = {
       "description": "505 MM X  220 MM X 1.5 MM THK.",
       "unit": "Kgs",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 115,
@@ -29051,7 +28908,7 @@ const SEED_DATA = {
       "description": "200 KVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 116,
@@ -29059,7 +28916,7 @@ const SEED_DATA = {
       "description": "500KVA",
       "unit": "Set",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 117,
@@ -29067,7 +28924,7 @@ const SEED_DATA = {
       "description": "200KVA",
       "unit": "Set",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 118,
@@ -29075,7 +28932,7 @@ const SEED_DATA = {
       "description": "315KVA",
       "unit": "Set",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 122,
@@ -29083,7 +28940,7 @@ const SEED_DATA = {
       "description": "M 12 X 130",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 123,
@@ -29091,7 +28948,7 @@ const SEED_DATA = {
       "description": "M 12X180",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 124,
@@ -29099,7 +28956,7 @@ const SEED_DATA = {
       "description": "M 12X260",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 125,
@@ -29107,7 +28964,7 @@ const SEED_DATA = {
       "description": "M 12 X 230",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 126,
@@ -29115,7 +28972,7 @@ const SEED_DATA = {
       "description": "FOR ALL",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 130,
@@ -29123,7 +28980,7 @@ const SEED_DATA = {
       "description": "ALL TYPE",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 132,
@@ -29131,7 +28988,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 133,
@@ -29139,7 +28996,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 134,
@@ -29147,7 +29004,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 135,
@@ -29155,7 +29012,7 @@ const SEED_DATA = {
       "description": "200 KVA",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 136,
@@ -29163,7 +29020,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 137,
@@ -29171,7 +29028,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "Nos",
       "opening_balance": 100.0,
-      "category": "TANK MATERIAL"
+      "category": "10"
     },
     {
       "sr_no": 137,
@@ -29179,7 +29036,7 @@ const SEED_DATA = {
       "description": "",
       "unit": "ltrs",
       "opening_balance": 5000.0,
-      "category": "TANK MATERIAL"
+      "category": "200"
     }
   ]
 };

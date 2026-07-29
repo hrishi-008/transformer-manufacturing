@@ -131,8 +131,8 @@ export const SUMESH_WIP_STAGES = [
  * @param {number} subQty       - Output sent to Sumesh subcontract today (default 0)
  * @returns {number}
  */
-export function calcWIP(prevBalance, stageInput, outputQty, subQty = 0) {
-  return (prevBalance || 0) + (stageInput || 0) - (outputQty || 0) - (subQty || 0);
+export function calcWIP(prevBalance, stageInput, outputQty, subQty = 0, manualAdj = 0) {
+  return (prevBalance || 0) + (stageInput || 0) - (outputQty || 0) - (subQty || 0) + (manualAdj || 0);
 }
 
 /**
@@ -152,12 +152,14 @@ export function calcJobsBalance(prevJobs, tankingOutput, dispatchQty, manualAdj 
  * Given a sorted array of daily production entries for one production line,
  * compute the full WIP running balance for all stages and all kVA ratings.
  *
- * @param {Array} entries       - Sorted by date ascending. Each entry: { date, stages: { CORE: {10: n, ...}, ... } }
- * @param {Object} openingWIP   - { WIP_CORE: {10: n, ...}, WIP_LV_BARE: ..., ... }
- * @param {Array} wipStageDefs  - CHINTAMANI_WIP_STAGES or SUMESH_WIP_STAGES
- * @returns {Array}             - Same as entries but each row has a .wip property
+ * @param {Array}  entries       - Sorted by date ascending. Each entry: { date, stages: { CORE: {10: n, ...}, ... } }
+ * @param {Object} openingWIP    - { WIP_CORE: {10: n, ...}, WIP_LV_BARE: ..., ... }
+ * @param {Array}  wipStageDefs  - CHINTAMANI_WIP_STAGES or SUMESH_WIP_STAGES
+ * @param {Object} adjustments   - Optional. { 'YYYY-MM-DD': { WIP_JOBS: { '10': 68, ... }, ... } }
+ *                                 Manual corrections baked into the Excel WIP formula cells (e.g. +68).
+ * @returns {Array}              - Same as entries but each row has a .wip property
  */
-export function computeRunningWIP(entries, openingWIP, wipStageDefs) {
+export function computeRunningWIP(entries, openingWIP, wipStageDefs, adjustments = {}) {
   if (!entries || entries.length === 0) return [];
 
   // Initialise running balances from opening WIP
@@ -170,17 +172,19 @@ export function computeRunningWIP(entries, openingWIP, wipStageDefs) {
   });
 
   return entries.map(entry => {
-    const wip = {};
+    const wip    = {};
     const stages = entry.stages || {};
+    const dateAdj = adjustments?.[entry.date] || {};
 
     wipStageDefs.forEach(({ wipKey, inputKey, outputKey, subKey }) => {
       wip[wipKey] = {};
       KVA_RATINGS.forEach(kva => {
-        const prev     = running[wipKey][kva];
-        const input    = stages[inputKey]?.[String(kva)] ?? 0;
-        const output   = outputKey ? (stages[outputKey]?.[String(kva)] ?? 0) : 0;
-        const sub      = subKey   ? (stages[subKey]?.[String(kva)] ?? 0) : 0;
-        const newVal   = calcWIP(prev, input, output, sub);
+        const prev    = running[wipKey][kva];
+        const input   = stages[inputKey]?.[String(kva)] ?? 0;
+        const output  = outputKey ? (stages[outputKey]?.[String(kva)] ?? 0) : 0;
+        const sub     = subKey    ? (stages[subKey]?.[String(kva)] ?? 0) : 0;
+        const adj     = dateAdj?.[wipKey]?.[String(kva)] ?? 0;
+        const newVal  = calcWIP(prev, input, output, sub, adj);
         wip[wipKey][kva]    = newVal;
         running[wipKey][kva] = newVal;
       });

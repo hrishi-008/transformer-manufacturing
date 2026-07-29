@@ -48,7 +48,7 @@ export default function Dashboard() {
   // Compute live WIP running balances from seed data
   const wipResults = useMemo(() => {
     const chin = SEED_DATA.chintamani;
-    return computeRunningWIP(chin.entries, chin.opening_balances, CHINTAMANI_WIP_STAGES);
+    return computeRunningWIP(chin.entries, chin.opening_balances, CHINTAMANI_WIP_STAGES, chin.adjustments || {});
   }, []);
 
   const latestWip = useMemo(() => {

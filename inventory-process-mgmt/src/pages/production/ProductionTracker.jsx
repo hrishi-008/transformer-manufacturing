@@ -185,7 +185,7 @@ export default function ProductionTracker() {
     const liveEntries = Object.values(dbGrouped).filter(e => !seedDates.has(e.date));
     const allEntries  = [...seedLine.entries, ...liveEntries].sort((a, b) => a.date.localeCompare(b.date));
 
-    return computeRunningWIP(allEntries, seedLine.opening_balances, wipDefs);
+    return computeRunningWIP(allEntries, seedLine.opening_balances, wipDefs, seedLine.adjustments || {});
   }, [selectedLineName, entries]);
 
   // Latest WIP state (last row)
