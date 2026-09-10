@@ -6,12 +6,21 @@
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-export const KVA_RATINGS = [10, 16, 25, 63, 100];
+/**
+ * Canonical rating set — the ONLY list. Owner confirmed 2026-09-10: "upto 200 kva".
+ * Chintamani and Sumesh have sheet columns for 10..100 only, so 200 kVA work is currently
+ * recorded nowhere (see the hand-written note at Chintamani!EH5:EI9). The app carries it.
+ */
+export const KVA_RATINGS = [10, 16, 25, 63, 100, 200];
 
 /**
  * Chintamani pipeline: each stage definition with its output destinations.
  * "outputsTo" = the stage whose WIP this feeds INTO (i.e. this stage's output reduces the NEXT stage's WIP)
  * "subcontractKey" = key in stages for the Sumesh sub-contract output
+ *
+ * MS PLATE (BEND), MS TANK and TANK/SUMESH are deliberately absent: tanks are bought in from
+ * vendors, not fabricated here, which is why those three blocks hold zero entries across all
+ * 185 rows of the sheet. Confirmed by the owner 2026-09-10.
  */
 export const CHINTAMANI_STAGES = [
   { key: 'CORE',               label: 'CORE',               outputsTo: 'CORE_COIL_ASSEMBLY', subcontractKey: 'CORE_SUMESH' },
@@ -21,11 +30,34 @@ export const CHINTAMANI_STAGES = [
   { key: 'HV_WIRE_SEM',        label: 'HV WIRE SEM',        outputsTo: 'HV_WINDING',         subcontractKey: 'HV_SEM_SUMESH' },
   { key: 'HV_WINDING',         label: 'HV WINDING',         outputsTo: 'CORE_COIL_ASSEMBLY', subcontractKey: 'HV_WDG_SUMESH' },
   { key: 'CORE_COIL_ASSEMBLY', label: 'CORE COIL ASSEMBLY', outputsTo: 'TANKING',            subcontractKey: null },
-  { key: 'MS_PLATE_BEND',      label: 'MS PLATE (BEND)',    outputsTo: 'MS_TANK',            subcontractKey: null },
-  { key: 'MS_TANK',            label: 'MS TANK',            outputsTo: 'TANKING',            subcontractKey: 'TANK_SUMESH' },
   { key: 'TANKING',            label: 'TANKING',            outputsTo: 'DISPATCH',           subcontractKey: null },
   { key: 'DISPATCH',           label: 'DISPATCH',           outputsTo: null,                 subcontractKey: null },
 ];
+
+/**
+ * kg (or coils) per job, per rating — the operator keys weight, the app derives jobs.
+ * Owner confirmed the factors and the weight-first flow on 2026-09-10 (Q10/Q11/Q12).
+ * LV BARE is lighter than LV DPC at the same rating because DPC covering adds weight.
+ * Blanks are ratings the sheet has never exercised; ask before keying weight there.
+ */
+export const CONVERSION_FACTORS = {
+  LV_BARE:     { 10: 10.5, 16: 8.5, 25: 12, 63: 25,   100: 39.5 },
+  LV_DPC:      { 10: 11,   16: 9,   25: 12, 63: 25,   100: 45,   200: 40 },
+  HV_WIRE_SEM: { 10: 18.3, 16: 17,  25: 21, 63: 44.5, 100: 70,   200: 140 },
+  LV_WINDING:  { 10: 3,  16: 3,  25: 3,  63: 3,  100: 3,  200: 3 },   // a set is 3 LV coils
+  HV_WINDING:  { 10: 12, 16: 12, 25: 12, 63: 12, 100: 12, 200: 12 },  // a set is 12 HV coils
+};
+
+/**
+ * Converts a keyed weight (or coil count) into jobs for one stage and rating.
+ * Returns null when no factor is known, so the caller can require a job count instead
+ * of silently inventing one.
+ */
+export function weightToJobs(stageKey, kva, weight) {
+  const factor = CONVERSION_FACTORS[stageKey]?.[kva];
+  if (!factor || factor <= 0) return null;
+  return (weight || 0) / factor;
+}
 
 /**
  * Sumesh pipeline — simpler, fewer stages.
@@ -94,13 +126,9 @@ export const CHINTAMANI_WIP_STAGES = [
     subKey:       null,
     label:        'ASSEMBLY WIP',
   },
-  {
-    wipKey:       'WIP_TANK',
-    inputKey:     'MS_TANK',
-    outputKey:    'TANKING',
-    subKey:       'TANK_SUMESH',
-    label:        'TANK WIP',
-  },
+  // WIP_TANK removed — tanks are purchased, not made here, so there is no tank balance
+  // to carry. The sheet's DW..EA column produced -33 / -98 / -62 purely by subtracting
+  // consumption from a stock nobody ever recorded receiving.
   {
     wipKey:       'WIP_JOBS',
     inputKey:     'TANKING',
@@ -131,8 +159,9 @@ export const SUMESH_WIP_STAGES = [
  * @param {number} subQty       - Output sent to Sumesh subcontract today (default 0)
  * @returns {number}
  */
-export function calcWIP(prevBalance, stageInput, outputQty, subQty = 0, manualAdj = 0) {
-  return (prevBalance || 0) + (stageInput || 0) - (outputQty || 0) - (subQty || 0) + (manualAdj || 0);
+export function calcWIP(prevBalance, stageInput, outputQty, subQty = 0, vendorReceipt = 0) {
+  return (prevBalance || 0) + (stageInput || 0) + (vendorReceipt || 0)
+       - (outputQty || 0) - (subQty || 0);
 }
 
 /**
@@ -155,11 +184,15 @@ export function calcJobsBalance(prevJobs, tankingOutput, dispatchQty, manualAdj 
  * @param {Array}  entries       - Sorted by date ascending. Each entry: { date, stages: { CORE: {10: n, ...}, ... } }
  * @param {Object} openingWIP    - { WIP_CORE: {10: n, ...}, WIP_LV_BARE: ..., ... }
  * @param {Array}  wipStageDefs  - CHINTAMANI_WIP_STAGES or SUMESH_WIP_STAGES
- * @param {Object} adjustments   - Optional. { 'YYYY-MM-DD': { WIP_JOBS: { '10': 68, ... }, ... } }
- *                                 Manual corrections baked into the Excel WIP formula cells (e.g. +68).
+ * @param {Object} vendorReceipts - Optional. { 'YYYY-MM-DD': { WIP_JOBS: { '10': 68, ... }, ... } }
+ *                                 Finished units and materials bought in from outside vendors.
+ *                                 These enter a buffer without passing through any production
+ *                                 stage, which is why the sheet carries them as a bare "+N"
+ *                                 typed onto the end of the formula. Owner confirmed the
+ *                                 meaning on 2026-09-10; they are receipts, not corrections.
  * @returns {Array}              - Same as entries but each row has a .wip property
  */
-export function computeRunningWIP(entries, openingWIP, wipStageDefs, adjustments = {}) {
+export function computeRunningWIP(entries, openingWIP, wipStageDefs, vendorReceipts = {}) {
   if (!entries || entries.length === 0) return [];
 
   // Initialise running balances from opening WIP
@@ -174,7 +207,9 @@ export function computeRunningWIP(entries, openingWIP, wipStageDefs, adjustments
   return entries.map(entry => {
     const wip    = {};
     const stages = entry.stages || {};
-    const dateAdj = adjustments?.[entry.date] || {};
+    // receipts recorded against this date, plus any carried on the entry itself
+    // (so a receipt keyed in the app lands the same way a sheet "+N" does)
+    const dateReceipts = { ...(vendorReceipts?.[entry.date] || {}), ...(entry.vendor_receipts || {}) };
 
     wipStageDefs.forEach(({ wipKey, inputKey, outputKey, subKey }) => {
       wip[wipKey] = {};
@@ -183,8 +218,8 @@ export function computeRunningWIP(entries, openingWIP, wipStageDefs, adjustments
         const input   = stages[inputKey]?.[String(kva)] ?? 0;
         const output  = outputKey ? (stages[outputKey]?.[String(kva)] ?? 0) : 0;
         const sub     = subKey    ? (stages[subKey]?.[String(kva)] ?? 0) : 0;
-        const adj     = dateAdj?.[wipKey]?.[String(kva)] ?? 0;
-        const newVal  = calcWIP(prev, input, output, sub, adj);
+        const receipt = dateReceipts?.[wipKey]?.[String(kva)] ?? 0;
+        const newVal  = calcWIP(prev, input, output, sub, receipt);
         wip[wipKey][kva]    = newVal;
         running[wipKey][kva] = newVal;
       });
@@ -232,10 +267,13 @@ export function calcAlRodBalance(prevStock, receipt, consumption, dispatch) {
 export function computeAlRodRunningBalance(entries, openingStock = 0) {
   let balance = openingStock;
   return entries.map(e => {
-    const qty = e.quantity_kg || 0;
-    if (e.entry_type === 'receipt')     balance += qty;
-    if (e.entry_type === 'consumption') balance -= qty;
-    if (e.entry_type === 'dispatch')    balance -= qty;
+    const qty  = e.quantity_kg || 0;
+    // Case-insensitive: the UI writes 'Receipt', the schema's CHECK wants 'receipt'.
+    // Matching only lowercase froze this column at opening stock while the KPI card moved.
+    const type = String(e.entry_type || '').toLowerCase();
+    if (type === 'receipt')     balance += qty;
+    if (type === 'consumption') balance -= qty;
+    if (type === 'dispatch')    balance -= qty;
     return { ...e, runningBalance: balance };
   });
 }
