@@ -79,7 +79,7 @@ const tabStyle = (active) => ({
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function ProductionTracker() {
-  const { user } = useAuth();
+  const { user, tenant } = useAuth();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedStage, setSelectedStage] = useState('CORE');
   const [selectedLineName, setSelectedLineName] = useState('Chintamani');
@@ -172,10 +172,15 @@ export default function ProductionTracker() {
 
       if (rows.length === 0) throw new Error('Enter a quantity against at least one rating.');
 
+      // RLS on both tables is WITH CHECK (tenant_id = current_tenant_id()); a row without
+      // tenant_id is rejected with an opaque policy error, so fail clearly here instead.
+      if (!tenant?.id) throw new Error('Your profile has no workspace (tenant) yet — sign out and back in, or ask an admin.');
+
       if (entryMode === 'receipt') {
         if (!formData.vendor.trim()) throw new Error('Name the vendor this was bought from.');
         const { error } = await supabase.from('vendor_receipts').insert(
           rows.map(({ kva, qty }) => ({
+            tenant_id:    tenant.id,
             production_line_name: selectedLineName,
             receipt_date: formData.date,
             wip_key:      formData.wipKey,
@@ -189,6 +194,7 @@ export default function ProductionTracker() {
       } else {
         const { error } = await supabase.from('production_entries').insert(
           rows.map(({ kva, qty }) => ({
+            tenant_id:   tenant.id,
             production_line_name: selectedLineName,
             entry_date:  formData.date,
             stage_key:   formData.stage,
