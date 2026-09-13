@@ -7,16 +7,35 @@ import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement,
   LineElement, Title, Tooltip, Legend,
 } from 'chart.js';
-import { calcAlRodBalance, computeAlRodRunningBalance, KVA_RATINGS } from '../../lib/formulaEngine';
+import { computeAlRodRunningBalance, KVA_RATINGS } from '../../lib/formulaEngine';
+import SEED_DATA from '../../lib/seedData.js';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
 
-// Opening balances extracted from Al rod sheet (Row 3: col B = 2296 kg Al Wire Rod)
-const AL_ROD_OPENING = {
-  'Raw Rod': 2296,
-  'LV BARE': 0,
-  'HV Bare Wire': 0,
-};
+// There is ONE stock on this page: aluminium rod, in kg. Drawing rod into LV or HV bare wire
+// is a consumption OF ROD -- the sheet's column P is  prev + received - all LV drawn - all HV
+// drawn - dispatched. Wire type and rating on a consumption entry record what the rod became;
+// they are not separate stocks. (The sheet's per-rating "drawn to date" counters are not
+// carried -- the owner confirmed on 2026-09-10 that they are unused.)
+const OPENING_KG   = SEED_DATA.al_rod?.opening_stock_kg ?? 2296;
+const OPENING_DATE = '2025-03-31';
+const SEED_THROUGH = SEED_DATA.al_rod?.last_real_date ?? null;
+
+// The sheet's daily rows, flattened into the same shape as al_rod_entries so everything
+// downstream (KPIs, running balance, chart, table) treats sheet and app entries alike.
+const SEED_ROWS = (() => {
+  const rows = [];
+  (SEED_DATA.al_rod?.entries || []).forEach(d => {
+    const base = { date: d.date, notes: 'from sheet', _seed: true };
+    if (d.receipt_kg)  rows.push({ ...base, entry_type: 'receipt',  wire_type: 'Raw Rod', kva_rating: null, quantity_kg: d.receipt_kg });
+    Object.entries(d.lv_drawn_kg || {}).forEach(([k, kg]) =>
+      rows.push({ ...base, entry_type: 'consumption', wire_type: 'LV BARE',      kva_rating: +k, quantity_kg: kg }));
+    Object.entries(d.hv_drawn_kg || {}).forEach(([k, kg]) =>
+      rows.push({ ...base, entry_type: 'consumption', wire_type: 'HV Bare Wire', kva_rating: +k, quantity_kg: kg }));
+    if (d.dispatch_kg) rows.push({ ...base, entry_type: 'dispatch', wire_type: 'Raw Rod', kva_rating: null, quantity_kg: d.dispatch_kg });
+  });
+  return rows;
+})();
 
 const WIRE_TYPES  = ['Raw Rod', 'LV BARE', 'HV Bare Wire'];
 // Stored lowercase to satisfy the al_rod_entries CHECK constraint; shown capitalised.
@@ -25,9 +44,8 @@ const titleCase = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 
 export default function AlRodTracker() {
-  const [entries, setEntries]   = useState([]);
+  const [entries, setEntries]   = useState([]);   // live rows from al_rod_entries
   const [loading, setLoading]   = useState(true);
-  const [activeWire, setActiveWire] = useState('Raw Rod');
   const [formData, setFormData] = useState({
     entry_type: 'receipt',
     wire_type:  'Raw Rod',
@@ -70,17 +88,15 @@ export default function AlRodTracker() {
     }
   };
 
-  // ── Formula: running balance per wire type ───────────────────────────────────
-  // Formula: stock[n] = stock[n-1] + receipt[n] - consumption[n] - dispatch[n]
+  // ── Rod stock:  stock[n] = stock[n-1] + receipt[n] - consumption[n] - dispatch[n] ──
+  // Sheet rows first, then anything keyed in the app, in date order. No dedupe: the sheet's
+  // Al rod history was never loaded into the database, so a live row is always an addition.
   const wireEntries = useMemo(() => {
-    const filtered = entries.filter(e => e.wire_type === activeWire);
-    const opening  = AL_ROD_OPENING[activeWire] || 0;
-    return computeAlRodRunningBalance(filtered, opening);
-  }, [entries, activeWire]);
+    const merged = [...SEED_ROWS, ...entries].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    return computeAlRodRunningBalance(merged, OPENING_KG);
+  }, [entries]);
 
-  // KPIs per active wire type
   const kpis = useMemo(() => {
-    const opening = AL_ROD_OPENING[activeWire] || 0;
     let received = 0, consumed = 0, dispatched = 0;
     wireEntries.forEach(e => {
       const t = String(e.entry_type || '').toLowerCase();
@@ -88,8 +104,8 @@ export default function AlRodTracker() {
       if (t === 'consumption') consumed   += e.quantity_kg || 0;
       if (t === 'dispatch')    dispatched += e.quantity_kg || 0;
     });
-    return { received, consumed, dispatched, stock: opening + received - consumed - dispatched };
-  }, [wireEntries, activeWire]);
+    return { received, consumed, dispatched, stock: OPENING_KG + received - consumed - dispatched };
+  }, [wireEntries]);
 
   // Trend chart data
   const chartData = useMemo(() => {
@@ -97,7 +113,7 @@ export default function AlRodTracker() {
     return {
       labels: recent.map(e => e.date),
       datasets: [{
-        label: `${activeWire} Stock (kg)`,
+        label: 'Rod stock (kg)',
         data:   recent.map(e => +(e.runningBalance || 0).toFixed(2)),
         borderColor: '#00d4aa',
         backgroundColor: 'rgba(0,212,170,0.12)',
@@ -106,7 +122,7 @@ export default function AlRodTracker() {
         fill: true,
       }],
     };
-  }, [wireEntries, activeWire]);
+  }, [wireEntries]);
 
   const chartOptions = {
     responsive: true, maintainAspectRatio: false,
@@ -116,19 +132,6 @@ export default function AlRodTracker() {
       y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#888' } },
     },
   };
-
-  const wireTabStyle = (wt) => ({
-    padding: '0.35rem 0.875rem',
-    borderRadius: 'var(--radius-md)',
-    fontSize: '0.75rem',
-    fontWeight: 500,
-    cursor: 'pointer',
-    border: 'none',
-    fontFamily: 'inherit',
-    transition: 'all 0.15s',
-    backgroundColor: activeWire === wt ? 'var(--color-primary)' : 'var(--color-elevated)',
-    color: activeWire === wt ? '#fff' : 'var(--color-text-secondary)',
-  });
 
   return (
     <div className="page-container">
@@ -143,15 +146,11 @@ export default function AlRodTracker() {
         </div>
       </div>
 
-      {/* Wire type tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
-        {WIRE_TYPES.map(wt => (
-          <button key={wt} style={wireTabStyle(wt)} onClick={() => setActiveWire(wt)}>{wt}</button>
-        ))}
-        <span style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--color-text-muted)', alignSelf: 'center' }}>
-          Opening balance (2025-03-31): <strong style={{ color: 'var(--color-text)' }}>{AL_ROD_OPENING[activeWire]} kg</strong>
-        </span>
-      </div>
+      <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: '0 0 1.25rem' }}>
+        Opening <strong style={{ color: 'var(--color-text)' }}>{OPENING_KG} kg</strong> on {OPENING_DATE}
+        {SEED_THROUGH && <> · {SEED_ROWS.length} movements from the sheet through <strong style={{ color: 'var(--color-text)' }}>{SEED_THROUGH}</strong></>}
+        {entries.length > 0 && <> · {entries.length} entered here</>}
+      </p>
 
       {/* KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -165,7 +164,7 @@ export default function AlRodTracker() {
 
         {/* Chart */}
         <div className="card" style={{ flex: 2 }}>
-          <div className="card-header"><h3 style={{ fontWeight: 600, margin: 0 }}>Stock Trend — {activeWire}</h3></div>
+          <div className="card-header"><h3 style={{ fontWeight: 600, margin: 0 }}>Rod Stock Trend</h3></div>
           <div style={{ padding: '1rem', height: '220px' }}>
             <Line data={chartData} options={chartOptions} />
           </div>
@@ -223,14 +222,14 @@ export default function AlRodTracker() {
       {/* Running balance table */}
       <div className="card" style={{ marginTop: '1.5rem' }}>
         <div className="card-header">
-          <h3 style={{ fontWeight: 600, margin: 0 }}>Running Balance — {activeWire}</h3>
+          <h3 style={{ fontWeight: 600, margin: 0 }}>Running Balance — Aluminium Rod</h3>
           <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{wireEntries.length} entries</span>
         </div>
         <div style={{ overflowX: 'auto', maxHeight: '380px', overflowY: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
             <thead style={{ position: 'sticky', top: 0, zIndex: 3 }}>
               <tr>
-                {['Date', 'Type', 'kVA', 'Qty (kg)', 'Running Balance', 'Notes'].map(h => (
+                {['Date', 'Type', 'Wire', 'kVA', 'Qty (kg)', 'Running Balance', 'Notes'].map(h => (
                   <th key={h} style={{ padding: '0.65rem 1rem', textAlign: h === 'Qty (kg)' || h === 'Running Balance' ? 'right' : 'left', background: 'var(--color-elevated)', color: 'var(--color-text-muted)', fontSize: '0.7rem', textTransform: 'uppercase' }}>{h}</th>
                 ))}
               </tr>
@@ -248,6 +247,9 @@ export default function AlRodTracker() {
                         {titleCase(String(e.entry_type || ''))}
                       </span>
                     </td>
+                    <td style={{ padding: '0.5rem 1rem', color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>
+                      {String(e.entry_type || '').toLowerCase() === 'consumption' ? (e.wire_type || '—') : '—'}
+                    </td>
                     <td style={{ padding: '0.5rem 1rem', color: 'var(--color-text-muted)' }}>{e.kva_rating || '—'}</td>
                     <td style={{ padding: '0.5rem 1rem', textAlign: 'right', fontWeight: 600 }}>{(e.quantity_kg || 0).toFixed(2)}</td>
                     <td style={{ padding: '0.5rem 1rem', textAlign: 'right' }}>
@@ -260,8 +262,8 @@ export default function AlRodTracker() {
                 );
               })}
               {wireEntries.length === 0 && (
-                <tr><td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-                  No entries yet — opening balance: {AL_ROD_OPENING[activeWire]} kg
+                <tr><td colSpan={7} style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                  No entries yet — opening balance: {OPENING_KG} kg
                 </td></tr>
               )}
             </tbody>
