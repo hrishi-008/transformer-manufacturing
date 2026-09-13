@@ -7,7 +7,7 @@ import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement,
   LineElement, Title, Tooltip, Legend,
 } from 'chart.js';
-import { calcAlRodBalance, computeAlRodRunningBalance } from '../../lib/formulaEngine';
+import { calcAlRodBalance, computeAlRodRunningBalance, KVA_RATINGS } from '../../lib/formulaEngine';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
 
@@ -19,16 +19,17 @@ const AL_ROD_OPENING = {
 };
 
 const WIRE_TYPES  = ['Raw Rod', 'LV BARE', 'HV Bare Wire'];
-const ENTRY_TYPES = ['Receipt', 'Consumption', 'Dispatch'];
+// Stored lowercase to satisfy the al_rod_entries CHECK constraint; shown capitalised.
+const ENTRY_TYPES = ['receipt', 'consumption', 'dispatch'];
+const titleCase = s => s.charAt(0).toUpperCase() + s.slice(1);
 
-const KVA_RATINGS = [10, 16, 25, 63, 100, 200];
 
 export default function AlRodTracker() {
   const [entries, setEntries]   = useState([]);
   const [loading, setLoading]   = useState(true);
   const [activeWire, setActiveWire] = useState('Raw Rod');
   const [formData, setFormData] = useState({
-    entry_type: 'Receipt',
+    entry_type: 'receipt',
     wire_type:  'Raw Rod',
     kva_rating: '',
     date:       new Date().toISOString().split('T')[0],
@@ -82,9 +83,10 @@ export default function AlRodTracker() {
     const opening = AL_ROD_OPENING[activeWire] || 0;
     let received = 0, consumed = 0, dispatched = 0;
     wireEntries.forEach(e => {
-      if (e.entry_type === 'Receipt')     received  += e.quantity_kg || 0;
-      if (e.entry_type === 'Consumption') consumed  += e.quantity_kg || 0;
-      if (e.entry_type === 'Dispatch')    dispatched += e.quantity_kg || 0;
+      const t = String(e.entry_type || '').toLowerCase();
+      if (t === 'receipt')     received   += e.quantity_kg || 0;
+      if (t === 'consumption') consumed   += e.quantity_kg || 0;
+      if (t === 'dispatch')    dispatched += e.quantity_kg || 0;
     });
     return { received, consumed, dispatched, stock: opening + received - consumed - dispatched };
   }, [wireEntries, activeWire]);
@@ -177,7 +179,7 @@ export default function AlRodTracker() {
               <div className="form-group">
                 <label className="label">Entry Type</label>
                 <select className="select" value={formData.entry_type} onChange={e => setFormData({ ...formData, entry_type: e.target.value })}>
-                  {ENTRY_TYPES.map(t => <option key={t}>{t}</option>)}
+                  {ENTRY_TYPES.map(t => <option key={t} value={t}>{titleCase(t)}</option>)}
                 </select>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
@@ -190,7 +192,7 @@ export default function AlRodTracker() {
                 <div className="form-group">
                   <label className="label">kVA</label>
                   <select className="select" value={formData.kva_rating} onChange={e => setFormData({ ...formData, kva_rating: e.target.value })}
-                    disabled={formData.entry_type !== 'Consumption'}>
+                    disabled={formData.entry_type !== 'consumption'}>
                     <option value="">—</option>
                     {KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}
                   </select>
@@ -235,14 +237,15 @@ export default function AlRodTracker() {
             </thead>
             <tbody>
               {wireEntries.slice().reverse().map((e, i) => {
-                const typeColor = e.entry_type === 'Receipt' ? 'var(--color-success)' : e.entry_type === 'Consumption' ? 'var(--color-warning)' : 'var(--color-danger)';
-                const typeBg    = e.entry_type === 'Receipt' ? 'rgba(0,212,170,0.1)' : e.entry_type === 'Consumption' ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)';
+                const t         = String(e.entry_type || '').toLowerCase();
+                const typeColor = t === 'receipt' ? 'var(--color-success)' : t === 'consumption' ? 'var(--color-warning)' : 'var(--color-danger)';
+                const typeBg    = t === 'receipt' ? 'rgba(0,212,170,0.1)' : t === 'consumption' ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)';
                 return (
                   <tr key={i} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '0.5rem 1rem', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>{e.date}</td>
                     <td style={{ padding: '0.5rem 1rem' }}>
                       <span style={{ display: 'inline-block', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-md)', background: typeBg, color: typeColor, fontWeight: 600, fontSize: '0.75rem' }}>
-                        {e.entry_type}
+                        {titleCase(String(e.entry_type || ''))}
                       </span>
                     </td>
                     <td style={{ padding: '0.5rem 1rem', color: 'var(--color-text-muted)' }}>{e.kva_rating || '—'}</td>

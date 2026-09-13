@@ -6,7 +6,7 @@ import Badge from '../components/Badge';
 import { supabase } from '../lib/supabase';
 import { formatNumber, formatDate } from '../lib/dataHelpers';
 import SEED_DATA from '../lib/seedData';
-import { computeRunningWIP, CHINTAMANI_WIP_STAGES } from '../lib/formulaEngine';
+import { computeRunningWIP, CHINTAMANI_WIP_STAGES, KVA_RATINGS } from '../lib/formulaEngine';
 
 import {
   Chart as ChartJS, CategoryScale, LinearScale, BarElement,
@@ -48,7 +48,7 @@ export default function Dashboard() {
   // Compute live WIP running balances from seed data
   const wipResults = useMemo(() => {
     const chin = SEED_DATA.chintamani;
-    return computeRunningWIP(chin.entries, chin.opening_balances, CHINTAMANI_WIP_STAGES, chin.adjustments || {});
+    return computeRunningWIP(chin.entries, chin.opening_balances, CHINTAMANI_WIP_STAGES, chin.vendor_receipts || {});
   }, []);
 
   const latestWip = useMemo(() => {
@@ -76,7 +76,7 @@ export default function Dashboard() {
     datasets: [
       {
         label: 'WIP Stock (Chintamani)',
-        data: [10, 16, 25, 63, 100].map(k => latestWip.WIP_JOBS?.[k] || 0),
+        data: KVA_RATINGS.map(k => latestWip.WIP_JOBS?.[k] || 0),
         backgroundColor: 'rgba(108, 99, 255, 0.8)',
         borderColor: '#6c63ff',
         borderWidth: 1,

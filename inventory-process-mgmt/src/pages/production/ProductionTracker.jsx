@@ -9,7 +9,9 @@ import {
   KVA_RATINGS,
   CHINTAMANI_WIP_STAGES,
   SUMESH_WIP_STAGES,
+  CONVERSION_FACTORS,
   computeRunningWIP,
+  weightToJobs,
 } from '../../lib/formulaEngine';
 import SEED_DATA from '../../lib/seedData.js';
 
@@ -23,8 +25,6 @@ const CHINTAMANI_INPUT_STAGES = [
   { key: 'HV_WIRE_SEM',        label: 'HV WIRE SEM' },
   { key: 'HV_WINDING',         label: 'HV WINDING' },
   { key: 'CORE_COIL_ASSEMBLY', label: 'CORE COIL ASSEMBLY' },
-  { key: 'MS_PLATE_BEND',      label: 'MS PLATE (BEND)' },
-  { key: 'MS_TANK',            label: 'MS TANK' },
   { key: 'TANKING',            label: 'TANKING' },
   { key: 'DISPATCH',           label: 'DISPATCH' },
   { key: 'CORE_SUMESH',        label: 'CORE → Sumesh' },
@@ -32,7 +32,6 @@ const CHINTAMANI_INPUT_STAGES = [
   { key: 'LV_WDG_SUMESH',      label: 'LV WDG → Sumesh' },
   { key: 'HV_SEM_SUMESH',      label: 'HV SEM → Sumesh' },
   { key: 'HV_WDG_SUMESH',      label: 'HV WDG → Sumesh' },
-  { key: 'TANK_SUMESH',        label: 'TANK → Sumesh' },
 ];
 
 const SUMESH_INPUT_STAGES = [
@@ -56,7 +55,16 @@ function fmtDate(year, month, day) {
   return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+// Display precision is one decimal, so judge sign and zero at that precision too.
+// Otherwise a floating-point crumb like -0.004 (from =853.6/10.5-style arithmetic in
+// the sheet) renders as "-0.0" in red and reads as a deficit that isn't there.
+function displayWIP(val) {
+  const r = Math.round((+val || 0) * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
+}
+
 function colorForWIP(val) {
+  val = displayWIP(val);
   if (val < 0)  return { bg: 'rgba(239,68,68,0.15)',  color: '#ef4444' };
   if (val < 5)  return { bg: 'rgba(245,158,11,0.15)', color: '#f59e0b' };
   if (val < 20) return { bg: 'rgba(59,130,246,0.15)', color: '#3b82f6' };
@@ -80,7 +88,7 @@ const tabStyle = (active) => ({
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function ProductionTracker() {
-  const { user } = useAuth();
+  const { user, tenant } = useAuth();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedStage, setSelectedStage] = useState('CORE');
   const [selectedLineName, setSelectedLineName] = useState('Chintamani');
@@ -90,11 +98,30 @@ export default function ProductionTracker() {
   const [activeView, setActiveView] = useState('daily'); // 'daily' | 'wip'
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [receipts, setReceipts] = useState([]);      // vendor purchases for current month
+  const [entryMode, setEntryMode] = useState('production'); // 'production' | 'receipt'
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split('T')[0],
     stage: 'CORE',
+    wipKey: 'WIP_JOBS',      // receipt mode: which stock the purchase lands in
+    vendor: '',
+    notes: '',
+    useWeight: false,        // production mode: key kg, let the app derive jobs
     quantities: KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: '' }), {}),
   });
+
+  // Jobs derived from whatever is currently typed, honouring the kg toggle.
+  const derivedQty = (kva) => {
+    const raw = parseFloat(formData.quantities[kva]);
+    if (!raw || raw <= 0) return 0;
+    if (entryMode === 'production' && formData.useWeight) {
+      const jobs = weightToJobs(formData.stage, Number(kva), raw);
+      return jobs === null ? 0 : jobs;
+    }
+    return raw;
+  };
+  const factorFor = (kva) => CONVERSION_FACTORS[formData.stage]?.[Number(kva)] ?? null;
+  const stageTakesWeight = !!CONVERSION_FACTORS[formData.stage];
 
   useEffect(() => { fetchLines(); }, []);
   useEffect(() => { if (selectedLineName) fetchEntries(); }, [currentDate, selectedLineName]);
@@ -129,6 +156,17 @@ export default function ProductionTracker() {
       setEntries(data || []);
     } catch {
       setEntries([]);
+    }
+    try {
+      const { data } = await supabase
+        .from('vendor_receipts')
+        .select('*')
+        .eq('production_line_name', selectedLineName)
+        .gte('receipt_date', start)
+        .lte('receipt_date', end);
+      setReceipts(data || []);
+    } catch {
+      setReceipts([]);
     } finally {
       setLoading(false);
     }
@@ -137,22 +175,48 @@ export default function ProductionTracker() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      const inserts = Object.entries(formData.quantities)
-        .filter(([, qty]) => Number(qty) > 0)
-        .map(([kva, qty]) => ({
-          production_line_name: selectedLineName,
-          entry_date: formData.date,
-          stage_key: formData.stage,
-          kva_rating: parseInt(kva),
-          quantity: parseFloat(qty),
-          created_by: user?.id,
-        }));
-      if (inserts.length > 0) {
-        const { error } = await supabase.from('production_entries').insert(inserts);
+      const rows = Object.keys(formData.quantities)
+        .map(kva => ({ kva, qty: derivedQty(kva) }))
+        .filter(r => r.qty > 0);
+
+      if (rows.length === 0) throw new Error('Enter a quantity against at least one rating.');
+
+      // RLS on both tables is WITH CHECK (tenant_id = current_tenant_id()); a row without
+      // tenant_id is rejected with an opaque policy error, so fail clearly here instead.
+      if (!tenant?.id) throw new Error('Your profile has no workspace (tenant) yet — sign out and back in, or ask an admin.');
+
+      if (entryMode === 'receipt') {
+        if (!formData.vendor.trim()) throw new Error('Name the vendor this was bought from.');
+        const { error } = await supabase.from('vendor_receipts').insert(
+          rows.map(({ kva, qty }) => ({
+            tenant_id:    tenant.id,
+            production_line_name: selectedLineName,
+            receipt_date: formData.date,
+            wip_key:      formData.wipKey,
+            kva_rating:   parseInt(kva),
+            quantity:     qty,
+            vendor:       formData.vendor.trim(),
+            notes:        formData.notes.trim() || null,
+            created_by:   user?.id,
+          })));
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('production_entries').insert(
+          rows.map(({ kva, qty }) => ({
+            tenant_id:   tenant.id,
+            production_line_name: selectedLineName,
+            entry_date:  formData.date,
+            stage_key:   formData.stage,
+            kva_rating:  parseInt(kva),
+            quantity:    qty,
+            created_by:  user?.id,
+          })));
         if (error) throw error;
       }
+
       setShowForm(false);
-      setFormData({ ...formData, quantities: KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: '' }), {}) });
+      setFormData({ ...formData, vendor: '', notes: '',
+        quantities: KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: '' }), {}) });
       fetchEntries();
     } catch (err) {
       alert('Save failed: ' + err.message);
@@ -185,8 +249,18 @@ export default function ProductionTracker() {
     const liveEntries = Object.values(dbGrouped).filter(e => !seedDates.has(e.date));
     const allEntries  = [...seedLine.entries, ...liveEntries].sort((a, b) => a.date.localeCompare(b.date));
 
-    return computeRunningWIP(allEntries, seedLine.opening_balances, wipDefs, seedLine.adjustments || {});
-  }, [selectedLineName, entries]);
+    // Vendor purchases: the ones already in the sheet, plus any keyed in the app.
+    const allReceipts = JSON.parse(JSON.stringify(seedLine.vendor_receipts || {}));
+    receipts.forEach(r => {
+      const d = r.receipt_date;
+      if (!allReceipts[d]) allReceipts[d] = {};
+      if (!allReceipts[d][r.wip_key]) allReceipts[d][r.wip_key] = {};
+      allReceipts[d][r.wip_key][String(r.kva_rating)] =
+        (allReceipts[d][r.wip_key][String(r.kva_rating)] || 0) + r.quantity;
+    });
+
+    return computeRunningWIP(allEntries, seedLine.opening_balances, wipDefs, allReceipts);
+  }, [selectedLineName, entries, receipts]);
 
   // Latest WIP state (last row)
   const latestWIP = useMemo(() => {
@@ -212,7 +286,7 @@ export default function ProductionTracker() {
   };
 
   const totalJobs = useMemo(() => {
-    if (!latestWIP) return { 10: 0, 16: 0, 25: 0, 63: 0, 100: 0 };
+    if (!latestWIP) return KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: 0 }), {});
     const jobsKey = wipDefs.find(w => w.wipKey === 'WIP_JOBS');
     return jobsKey ? latestWIP['WIP_JOBS'] || {} : {};
   }, [latestWIP, wipDefs]);
@@ -412,36 +486,107 @@ export default function ProductionTracker() {
         {showForm && (
           <div className="card" style={{ width: '300px', flexShrink: 0, position: 'sticky', top: '1.5rem' }}>
             <div className="card-header">
-              <h3 style={{ fontWeight: 600, margin: 0 }}>Add Entry</h3>
+              <h3 style={{ fontWeight: 600, margin: 0 }}>
+                {entryMode === 'receipt' ? 'Bought from vendor' : 'Add Entry'}
+              </h3>
               <button className="btn btn-ghost btn-sm" onClick={() => setShowForm(false)}><X size={18} /></button>
             </div>
             <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+
+              {/* Made here, or bought in? These land in the same stock by different routes. */}
+              <div style={{ display: 'flex', gap: '0.35rem' }}>
+                {[['production', 'Made here'], ['receipt', 'Bought in']].map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    className={entryMode === mode ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+                    style={{ flex: 1 }}
+                    onClick={() => setEntryMode(mode)}
+                  >{label}</button>
+                ))}
+              </div>
+
               <div className="form-group">
                 <label className="label">Date</label>
                 <input type="date" className="input" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} />
               </div>
-              <div className="form-group">
-                <label className="label">Stage</label>
-                <select className="select" value={formData.stage} onChange={e => setFormData({ ...formData, stage: e.target.value })}>
-                  {inputStages.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
-                </select>
-              </div>
+
+              {entryMode === 'production' ? (
+                <div className="form-group">
+                  <label className="label">Stage</label>
+                  <select className="select" value={formData.stage} onChange={e => setFormData({ ...formData, stage: e.target.value, useWeight: false })}>
+                    {inputStages.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+                  </select>
+                </div>
+              ) : (
+                <>
+                  <div className="form-group">
+                    <label className="label">Goes into stock as</label>
+                    <select className="select" value={formData.wipKey} onChange={e => setFormData({ ...formData, wipKey: e.target.value })}>
+                      {wipDefs.map(w => <option key={w.wipKey} value={w.wipKey}>{w.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="label">Vendor</label>
+                    <input type="text" className="input" placeholder="Who it was bought from"
+                      value={formData.vendor}
+                      onChange={e => setFormData({ ...formData, vendor: e.target.value })} />
+                  </div>
+                </>
+              )}
+
+              {entryMode === 'production' && stageTakesWeight && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.78rem' }}>
+                  <input type="checkbox" id="useWeight" checked={formData.useWeight}
+                    onChange={e => setFormData({ ...formData, useWeight: e.target.checked })} />
+                  <label htmlFor="useWeight" style={{ color: 'var(--color-text-secondary)', cursor: 'pointer' }}>
+                    Enter kilograms — work out the jobs for me
+                  </label>
+                </div>
+              )}
+
               <div>
-                <label className="label">Quantities by kVA</label>
+                <label className="label">
+                  {entryMode === 'production' && formData.useWeight ? 'Kilograms by kVA' : 'Quantities by kVA'}
+                </label>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
-                  {KVA_RATINGS.map(kva => (
-                    <div key={kva} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      <span style={{ width: '56px', fontSize: '0.75rem', color: 'var(--color-text-secondary)', flexShrink: 0 }}>{kva} kVA</span>
-                      <input
-                        type="number" min="0" step="0.01" className="input" style={{ flex: 1 }}
-                        value={formData.quantities[kva]}
-                        onChange={e => setFormData({ ...formData, quantities: { ...formData.quantities, [kva]: e.target.value } })}
-                        placeholder="0"
-                      />
-                    </div>
-                  ))}
+                  {KVA_RATINGS.map(kva => {
+                    const showConv = entryMode === 'production' && formData.useWeight;
+                    const factor   = factorFor(kva);
+                    const jobs     = derivedQty(kva);
+                    return (
+                      <div key={kva}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                          <span style={{ width: '56px', fontSize: '0.75rem', color: 'var(--color-text-secondary)', flexShrink: 0 }}>{kva} kVA</span>
+                          <input
+                            type="number" min="0" step="0.01" className="input" style={{ flex: 1 }}
+                            value={formData.quantities[kva]}
+                            onChange={e => setFormData({ ...formData, quantities: { ...formData.quantities, [kva]: e.target.value } })}
+                            placeholder={showConv ? 'kg' : '0'}
+                            disabled={showConv && factor === null}
+                          />
+                        </div>
+                        {showConv && (
+                          <div style={{ fontSize: '0.68rem', marginLeft: '68px', marginTop: '0.15rem',
+                                        color: factor === null ? 'var(--color-warning)' : 'var(--color-text-muted)' }}>
+                            {factor === null
+                              ? `no kg-per-job figure known for ${kva} kVA — enter jobs instead`
+                              : `÷ ${factor} kg per job = ${jobs ? jobs.toFixed(2) : '0'} jobs`}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
+
+              {entryMode === 'receipt' && (
+                <div className="form-group">
+                  <label className="label">Note (optional)</label>
+                  <input type="text" className="input" placeholder="Invoice no., lot, anything useful"
+                    value={formData.notes}
+                    onChange={e => setFormData({ ...formData, notes: e.target.value })} />
+                </div>
+              )}
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowForm(false)}>Cancel</button>
                 <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleSave} disabled={saving}>
@@ -485,7 +630,7 @@ export default function ProductionTracker() {
                         {w.label}
                       </td>
                       {KVA_RATINGS.map(kva => {
-                        const val = +(row[kva] || 0);
+                        const val = displayWIP(row[kva]);
                         const { bg, color } = colorForWIP(val);
                         return (
                           <td key={kva} style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
