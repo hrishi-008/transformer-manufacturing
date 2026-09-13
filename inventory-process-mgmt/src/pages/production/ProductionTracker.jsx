@@ -55,7 +55,16 @@ function fmtDate(year, month, day) {
   return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+// Display precision is one decimal, so judge sign and zero at that precision too.
+// Otherwise a floating-point crumb like -0.004 (from =853.6/10.5-style arithmetic in
+// the sheet) renders as "-0.0" in red and reads as a deficit that isn't there.
+function displayWIP(val) {
+  const r = Math.round((+val || 0) * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
+}
+
 function colorForWIP(val) {
+  val = displayWIP(val);
   if (val < 0)  return { bg: 'rgba(239,68,68,0.15)',  color: '#ef4444' };
   if (val < 5)  return { bg: 'rgba(245,158,11,0.15)', color: '#f59e0b' };
   if (val < 20) return { bg: 'rgba(59,130,246,0.15)', color: '#3b82f6' };
@@ -621,7 +630,7 @@ export default function ProductionTracker() {
                         {w.label}
                       </td>
                       {KVA_RATINGS.map(kva => {
-                        const val = +(row[kva] || 0);
+                        const val = displayWIP(row[kva]);
                         const { bg, color } = colorForWIP(val);
                         return (
                           <td key={kva} style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
