@@ -1,6 +1,7 @@
 /**
  * formulaEngine.js
- * Replicates all formulas from PRO-DX.xlsx and Stock Production Register.xlsx
+ * Replicates the production workbook formulas (live: Production Sheet 12.10.26.xlsx;
+ * Sumesh: PRO-DX.xlsx) and Stock Production Register.xlsx
  * as pure JavaScript computation functions.
  */
 
@@ -36,14 +37,13 @@ export const CHINTAMANI_STAGES = [
 
 /**
  * kg (or coils) per job, per rating — the operator keys weight, the app derives jobs.
- * Owner confirmed the factors and the weight-first flow on 2026-09-10 (Q10/Q11/Q12).
- * LV BARE is lighter than LV DPC at the same rating because DPC covering adds weight.
- * Blanks are ratings the sheet has never exercised; ask before keying weight there.
+ * These are the divisors the live workbook (Production Sheet 12.10.26, CTPL tab) uses
+ * today in its "=kg/factor" cells. LV BARE now uses the same factors as LV DPC.
  */
 export const CONVERSION_FACTORS = {
-  LV_BARE:     { 10: 10.5, 16: 8.5, 25: 12, 63: 25,   100: 39.5 },
-  LV_DPC:      { 10: 11,   16: 9,   25: 12, 63: 25,   100: 45,   200: 40 },
-  HV_WIRE_SEM: { 10: 18.3, 16: 17,  25: 21, 63: 44.5, 100: 70,   200: 140 },
+  LV_BARE:     { 10: 11, 16: 9,  25: 12, 63: 25, 100: 45, 200: 70 },
+  LV_DPC:      { 10: 11, 16: 9,  25: 12, 63: 25, 100: 45, 200: 70 },
+  HV_WIRE_SEM: { 10: 18, 16: 17, 25: 21, 63: 44, 100: 70, 200: 130 },
   LV_WINDING:  { 10: 3,  16: 3,  25: 3,  63: 3,  100: 3,  200: 3 },   // a set is 3 LV coils
   HV_WINDING:  { 10: 12, 16: 12, 25: 12, 63: 12, 100: 12, 200: 12 },  // a set is 12 HV coils
 };
@@ -126,9 +126,17 @@ export const CHINTAMANI_WIP_STAGES = [
     subKey:       null,
     label:        'ASSEMBLY WIP',
   },
-  // WIP_TANK removed — tanks are purchased, not made here, so there is no tank balance
-  // to carry. The sheet's DW..EA column produced -33 / -98 / -62 purely by subtracting
-  // consumption from a stock nobody ever recorded receiving.
+  // Bought-in tanks. The live workbook started counting them on 4 Oct 2026 (its tank tab),
+  // so this buffer has a late opening: blank before that date, the counted stock on it,
+  // then + tanks received (vendor receipts) − tanks used (TANKING). The opening date and
+  // count come from the seed as a lateOpening, not from the line's main opening row.
+  {
+    wipKey:       'WIP_TANK',
+    inputKey:     null,
+    outputKey:    'TANKING',
+    subKey:       null,
+    label:        'TANK STOCK (bought in)',
+  },
   {
     wipKey:       'WIP_JOBS',
     inputKey:     'TANKING',
@@ -178,55 +186,127 @@ export function calcJobsBalance(prevJobs, tankingOutput, dispatchQty, manualAdj 
 // ─── Running WIP Computation ──────────────────────────────────────────────────
 
 /**
- * Given a sorted array of daily production entries for one production line,
- * compute the full WIP running balance for all stages and all kVA ratings.
+ * Given daily production entries for one production line, compute the full WIP running
+ * balance for all stages and all kVA ratings.
  *
- * @param {Array}  entries       - Sorted by date ascending. Each entry: { date, stages: { CORE: {10: n, ...}, ... } }
- * @param {Object} openingWIP    - { WIP_CORE: {10: n, ...}, WIP_LV_BARE: ..., ... }
- * @param {Array}  wipStageDefs  - CHINTAMANI_WIP_STAGES or SUMESH_WIP_STAGES
- * @param {Object} vendorReceipts - Optional. { 'YYYY-MM-DD': { WIP_JOBS: { '10': 68, ... }, ... } }
- *                                 Finished units and materials bought in from outside vendors.
- *                                 These enter a buffer without passing through any production
- *                                 stage, which is why the sheet carries them as a bare "+N"
- *                                 typed onto the end of the formula. Owner confirmed the
- *                                 meaning on 2026-09-10; they are receipts, not corrections.
- * @returns {Array}              - Same as entries but each row has a .wip property
+ * @param {Array}  entries        - Each entry: { date, stages: { CORE: {10: n, ...}, ... } }.
+ *                                  Order does not matter; one row is produced per date.
+ * @param {Object} openingWIP     - { WIP_CORE: {10: n, ...}, WIP_LV_BARE: ..., ... }
+ * @param {Array}  wipStageDefs   - CHINTAMANI_WIP_STAGES or SUMESH_WIP_STAGES
+ * @param {Object} vendorReceipts - { 'YYYY-MM-DD': { WIP_JOBS: { '10': 68, ... }, ... } }
+ *                                  Finished units and materials bought in from outside vendors.
+ *                                  They enter a buffer without passing through any production
+ *                                  stage, which is why the sheet carries them as a bare "+N"
+ *                                  typed onto the end of the formula.
+ * @param {Object} stockAdjustments - same shape, signed. Month-end stock-count corrections and
+ *                                  removals (CCA or jobs sent out, coils scrapped) — the sheet's
+ *                                  other hand-typed "+N / -N".
+ * @param {Object} lateOpenings   - { WIP_TANK: { date: 'YYYY-MM-DD', balances: {10: n, ...} } }
+ *                                  A buffer the sheet started counting after the line's opening.
+ *                                  Before `date` it is null (not tracked); on `date` it is set
+ *                                  to the count; after, it runs like any other buffer.
+ * @returns {Array}               - One row per date, ascending: { date, stages, wip }
  */
-export function computeRunningWIP(entries, openingWIP, wipStageDefs, vendorReceipts = {}) {
-  if (!entries || entries.length === 0) return [];
+export function computeRunningWIP(entries, openingWIP, wipStageDefs, vendorReceipts = {},
+                                  stockAdjustments = {}, lateOpenings = {}) {
+  // A receipt or adjustment on a day with no production still moves the balance,
+  // so walk the union of every dated thing, not just the production rows.
+  const byDate = {};
+  (entries || []).forEach(e => {
+    byDate[e.date] = byDate[e.date] || { ...e, stages: {} };
+    Object.entries(e.stages || {}).forEach(([stage, vals]) => {
+      const into = (byDate[e.date].stages[stage] = { ...(byDate[e.date].stages[stage] || {}) });
+      Object.entries(vals || {}).forEach(([k, q]) => { into[k] = (into[k] || 0) + (+q || 0); });
+    });
+  });
+  [vendorReceipts, stockAdjustments].forEach(tree => Object.keys(tree || {}).forEach(d => {
+    if (!byDate[d]) byDate[d] = { date: d, stages: {} };
+  }));
+  Object.values(lateOpenings || {}).forEach(o => {
+    if (o?.date && !byDate[o.date]) byDate[o.date] = { date: o.date, stages: {} };
+  });
+  const dates = Object.keys(byDate).sort();
+  if (dates.length === 0) return [];
 
-  // Initialise running balances from opening WIP
+  // Initialise running balances from opening WIP (null for a buffer not yet counted)
   const running = {};
   wipStageDefs.forEach(({ wipKey }) => {
     running[wipKey] = {};
     KVA_RATINGS.forEach(kva => {
-      running[wipKey][kva] = openingWIP?.[wipKey]?.[String(kva)] ?? 0;
+      running[wipKey][kva] = lateOpenings?.[wipKey] ? null : (openingWIP?.[wipKey]?.[String(kva)] ?? 0);
     });
   });
 
-  return entries.map(entry => {
+  return dates.map(date => {
+    const entry  = byDate[date];
     const wip    = {};
     const stages = entry.stages || {};
-    // receipts recorded against this date, plus any carried on the entry itself
-    // (so a receipt keyed in the app lands the same way a sheet "+N" does)
-    const dateReceipts = { ...(vendorReceipts?.[entry.date] || {}), ...(entry.vendor_receipts || {}) };
 
     wipStageDefs.forEach(({ wipKey, inputKey, outputKey, subKey }) => {
       wip[wipKey] = {};
+      const late = lateOpenings?.[wipKey];
       KVA_RATINGS.forEach(kva => {
-        const prev    = running[wipKey][kva];
-        const input   = stages[inputKey]?.[String(kva)] ?? 0;
-        const output  = outputKey ? (stages[outputKey]?.[String(kva)] ?? 0) : 0;
-        const sub     = subKey    ? (stages[subKey]?.[String(kva)] ?? 0) : 0;
-        const receipt = dateReceipts?.[wipKey]?.[String(kva)] ?? 0;
-        const newVal  = calcWIP(prev, input, output, sub, receipt);
-        wip[wipKey][kva]    = newVal;
+        const k = String(kva);
+        let newVal;
+        if (late && date < late.date) {
+          newVal = null;
+        } else if (late && date === late.date) {
+          newVal = +(late.balances?.[k] ?? 0);
+        } else {
+          const input   = inputKey  ? (stages[inputKey]?.[k]  ?? 0) : 0;
+          const output  = outputKey ? (stages[outputKey]?.[k] ?? 0) : 0;
+          const sub     = subKey    ? (stages[subKey]?.[k]    ?? 0) : 0;
+          const receipt = vendorReceipts?.[date]?.[wipKey]?.[k] ?? 0;
+          const adjust  = stockAdjustments?.[date]?.[wipKey]?.[k] ?? 0;
+          newVal = calcWIP(running[wipKey][kva], input, output, sub, receipt + adjust);
+        }
+        wip[wipKey][kva]     = newVal;
         running[wipKey][kva] = newVal;
       });
     });
 
     return { ...entry, wip };
   });
+}
+
+/**
+ * Adds a list of database rows into a { date: { key: { kva: qty } } } tree.
+ * Used to lay app-keyed production, receipts and adjustments over the sheet's history.
+ */
+export function addRowsToTree(tree, rows, dateField, keyField) {
+  const out = JSON.parse(JSON.stringify(tree || {}));
+  (rows || []).forEach(r => {
+    const d = r[dateField], key = r[keyField], k = String(r.kva_rating);
+    out[d] = out[d] || {};
+    out[d][key] = out[d][key] || {};
+    out[d][key][k] = (out[d][key][k] || 0) + (+r.quantity || 0);
+  });
+  return out;
+}
+
+/**
+ * Full WIP history for one line: the sheet's history (seed) with everything keyed in the
+ * app laid on top. Every page that shows a balance goes through here, so the dashboard,
+ * the tracker and the sheet check can never disagree.
+ *
+ * @param {Object} seedLine - SEED_DATA.chintamani or SEED_DATA.sumesh
+ * @param {Array}  wipDefs
+ * @param {Object} live     - { entries, receipts, adjustments }: rows from production_entries,
+ *                            vendor_receipts and stock_adjustments. Entries on a date the sheet
+ *                            already covers are ADDED to that day, never silently dropped.
+ */
+export function computeLineWIP(seedLine, wipDefs, live = {}) {
+  if (!seedLine) return [];
+  const prodTree = addRowsToTree({}, live.entries, 'entry_date', 'stage_key');
+  const liveEntries = Object.entries(prodTree).map(([date, stages]) => ({ date, stages, _live: true }));
+  const receipts    = addRowsToTree(seedLine.vendor_receipts, live.receipts, 'receipt_date', 'wip_key');
+  const adjustments = addRowsToTree(seedLine.stock_adjustments, live.adjustments, 'adjustment_date', 'wip_key');
+  const lateOpenings = seedLine.tank
+    ? { WIP_TANK: { date: seedLine.tank.opens_on, balances: seedLine.tank.opening } }
+    : {};
+  const defs = seedLine.tank ? wipDefs : wipDefs.filter(d => d.wipKey !== 'WIP_TANK' || d.inputKey);
+  return computeRunningWIP([...(seedLine.entries || []), ...liveEntries],
+                           seedLine.opening_balances, defs, receipts, adjustments, lateOpenings);
 }
 
 // ─── Inventory Formulas ───────────────────────────────────────────────────────
@@ -278,6 +358,25 @@ export function computeAlRodRunningBalance(entries, openingStock = 0) {
   });
 }
 
+/**
+ * The Al rod sheet's daily rows, flattened into the same shape as al_rod_entries so the
+ * page treats sheet history and app entries alike. Drawing rod into LV or HV bare wire is a
+ * consumption OF ROD; wire type and rating record what the rod became.
+ */
+export function alRodSeedRows(alRodSeed) {
+  const rows = [];
+  (alRodSeed?.entries || []).forEach(d => {
+    const base = { date: d.date, notes: 'from sheet', _seed: true };
+    if (d.receipt_kg)  rows.push({ ...base, entry_type: 'receipt',  wire_type: 'Raw Rod', kva_rating: null, quantity_kg: d.receipt_kg });
+    Object.entries(d.lv_drawn_kg || {}).forEach(([k, kg]) =>
+      rows.push({ ...base, entry_type: 'consumption', wire_type: 'LV BARE',      kva_rating: +k, quantity_kg: kg }));
+    Object.entries(d.hv_drawn_kg || {}).forEach(([k, kg]) =>
+      rows.push({ ...base, entry_type: 'consumption', wire_type: 'HV Bare Wire', kva_rating: +k, quantity_kg: kg }));
+    if (d.dispatch_kg) rows.push({ ...base, entry_type: 'dispatch', wire_type: 'Raw Rod', kva_rating: null, quantity_kg: d.dispatch_kg });
+  });
+  return rows;
+}
+
 // ─── Inspection Formulas ──────────────────────────────────────────────────────
 
 /**
@@ -303,7 +402,7 @@ export function convertWeightToUnits(totalWeight, weightPerUnit) {
 // ─── Seed Data Helpers ────────────────────────────────────────────────────────
 
 /**
- * The seed data as extracted from PRO-DX.xlsx.
+ * The seed data as extracted from the production workbooks (sheets/extract_prodx.py).
  * Used to prefill opening balances and historical entries.
  * Loaded lazily to avoid bundling large JSON unnecessarily.
  */
