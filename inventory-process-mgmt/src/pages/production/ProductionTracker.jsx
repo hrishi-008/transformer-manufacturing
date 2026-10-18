@@ -10,7 +10,7 @@ import {
   CHINTAMANI_WIP_STAGES,
   SUMESH_WIP_STAGES,
   CONVERSION_FACTORS,
-  computeRunningWIP,
+  computeLineWIP,
   weightToJobs,
 } from '../../lib/formulaEngine';
 import SEED_DATA from '../../lib/seedData.js';
@@ -64,6 +64,7 @@ function displayWIP(val) {
 }
 
 function colorForWIP(val) {
+  if (val === null || val === undefined) return { bg: 'transparent', color: 'var(--color-text-muted)' };
   val = displayWIP(val);
   if (val < 0)  return { bg: 'rgba(239,68,68,0.15)',  color: '#ef4444' };
   if (val < 5)  return { bg: 'rgba(245,158,11,0.15)', color: '#f59e0b' };
@@ -85,6 +86,13 @@ const tabStyle = (active) => ({
   color: active ? '#fff' : 'var(--color-text-secondary)',
 });
 
+const fmtQty = (v) => (Number.isInteger(v) ? v : (+v).toFixed(2));
+
+const ADJUSTMENT_KINDS = [
+  ['stock_count', 'Stock count correction'],
+  ['removal',     'Sent out / scrapped'],
+];
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function ProductionTracker() {
@@ -93,18 +101,21 @@ export default function ProductionTracker() {
   const [selectedStage, setSelectedStage] = useState('CORE');
   const [selectedLineName, setSelectedLineName] = useState('Chintamani');
   const [lines, setLines] = useState([]);
-  const [entries, setEntries] = useState([]);        // DB entries for current month
+  const [entries, setEntries] = useState([]);        // every app-keyed production row for this line
   const [showForm, setShowForm] = useState(false);
   const [activeView, setActiveView] = useState('daily'); // 'daily' | 'wip'
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [receipts, setReceipts] = useState([]);      // vendor purchases for current month
-  const [entryMode, setEntryMode] = useState('production'); // 'production' | 'receipt'
+  const [receipts, setReceipts] = useState([]);      // every app-keyed vendor purchase for this line
+  const [adjustments, setAdjustments] = useState([]); // every app-keyed stock adjustment for this line
+  const [snapshotDate, setSnapshotDate] = useState(''); // '' = latest
+  const [entryMode, setEntryMode] = useState('production'); // 'production' | 'receipt' | 'adjustment'
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split('T')[0],
     stage: 'CORE',
-    wipKey: 'WIP_JOBS',      // receipt mode: which stock the purchase lands in
+    wipKey: 'WIP_JOBS',      // receipt / adjustment mode: which stock it lands in
     vendor: '',
+    kind: 'stock_count',     // adjustment mode
     notes: '',
     useWeight: false,        // production mode: key kg, let the app derive jobs
     quantities: KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: '' }), {}),
@@ -113,7 +124,9 @@ export default function ProductionTracker() {
   // Jobs derived from whatever is currently typed, honouring the kg toggle.
   const derivedQty = (kva) => {
     const raw = parseFloat(formData.quantities[kva]);
-    if (!raw || raw <= 0) return 0;
+    if (!raw) return 0;
+    if (entryMode === 'adjustment') return raw;   // signed: + found extra, − found short / sent out
+    if (raw <= 0) return 0;
     if (entryMode === 'production' && formData.useWeight) {
       const jobs = weightToJobs(formData.stage, Number(kva), raw);
       return jobs === null ? 0 : jobs;
@@ -124,7 +137,8 @@ export default function ProductionTracker() {
   const stageTakesWeight = !!CONVERSION_FACTORS[formData.stage];
 
   useEffect(() => { fetchLines(); }, []);
-  useEffect(() => { if (selectedLineName) fetchEntries(); }, [currentDate, selectedLineName]);
+  // The WIP balance needs EVERY app row since the sheet ended, not just the month on screen.
+  useEffect(() => { if (selectedLineName) fetchEntries(); }, [selectedLineName]);
 
   const fetchLines = async () => {
     try {
@@ -142,34 +156,27 @@ export default function ProductionTracker() {
 
   const fetchEntries = async () => {
     setLoading(true);
-    const year  = currentDate.getFullYear();
-    const month = currentDate.getMonth();
-    const start = fmtDate(year, month, 1);
-    const end   = fmtDate(year, month + 1, 0);
-    try {
-      const { data } = await supabase
-        .from('production_entries')
-        .select('*')
-        .eq('production_line_name', selectedLineName)
-        .gte('entry_date', start)
-        .lte('entry_date', end);
-      setEntries(data || []);
-    } catch {
-      setEntries([]);
-    }
-    try {
-      const { data } = await supabase
-        .from('vendor_receipts')
-        .select('*')
-        .eq('production_line_name', selectedLineName)
-        .gte('receipt_date', start)
-        .lte('receipt_date', end);
-      setReceipts(data || []);
-    } catch {
-      setReceipts([]);
-    } finally {
-      setLoading(false);
-    }
+    const fetchAll = async (table, dateField) => {
+      try {
+        const { data, error } = await supabase
+          .from(table)
+          .select('*')
+          .eq('production_line_name', selectedLineName)
+          .order(dateField, { ascending: true });
+        return error ? [] : (data || []);
+      } catch {
+        return [];
+      }
+    };
+    const [e, r, a] = await Promise.all([
+      fetchAll('production_entries', 'entry_date'),
+      fetchAll('vendor_receipts', 'receipt_date'),
+      fetchAll('stock_adjustments', 'adjustment_date'),
+    ]);
+    setEntries(e);
+    setReceipts(r);
+    setAdjustments(a);
+    setLoading(false);
   };
 
   const handleSave = async () => {
@@ -177,7 +184,7 @@ export default function ProductionTracker() {
     try {
       const rows = Object.keys(formData.quantities)
         .map(kva => ({ kva, qty: derivedQty(kva) }))
-        .filter(r => r.qty > 0);
+        .filter(r => r.qty !== 0);
 
       if (rows.length === 0) throw new Error('Enter a quantity against at least one rating.');
 
@@ -198,6 +205,21 @@ export default function ProductionTracker() {
             vendor:       formData.vendor.trim(),
             notes:        formData.notes.trim() || null,
             created_by:   user?.id,
+          })));
+        if (error) throw error;
+      } else if (entryMode === 'adjustment') {
+        if (!formData.notes.trim()) throw new Error('Say why the stock is being corrected.');
+        const { error } = await supabase.from('stock_adjustments').insert(
+          rows.map(({ kva, qty }) => ({
+            tenant_id:       tenant.id,
+            production_line_name: selectedLineName,
+            adjustment_date: formData.date,
+            wip_key:         formData.wipKey,
+            kva_rating:      parseInt(kva),
+            quantity:        qty,
+            kind:            formData.kind,
+            notes:           formData.notes.trim(),
+            created_by:      user?.id,
           })));
         if (error) throw error;
       } else {
@@ -225,48 +247,35 @@ export default function ProductionTracker() {
     }
   };
 
-  // ─── Compute WIP from SEED + DB entries ────────────────────────────────────
+  // ─── Compute WIP: sheet history (seed) + everything keyed in the app ──────────
+
+  const seedLine = selectedLineName === 'Chintamani' ? SEED_DATA.chintamani
+                 : selectedLineName === 'Sumesh Engineers' ? SEED_DATA.sumesh : null;
 
   const wipData = useMemo(() => {
-    const config   = LINE_CONFIG[selectedLineName];
-    if (!config) return [];
-    const seedLine = selectedLineName === 'Chintamani' ? SEED_DATA.chintamani : SEED_DATA.sumesh;
-    const wipDefs  = config.wipDefs;
+    const config = LINE_CONFIG[selectedLineName];
+    if (!config || !seedLine) return [];
+    return computeLineWIP(seedLine, config.wipDefs, { entries, receipts, adjustments });
+  }, [selectedLineName, seedLine, entries, receipts, adjustments]);
 
-    // Merge seed entries with live DB entries
-    // Group DB entries into same structure as seed: { date, stages: { STAGE_KEY: { kva: qty } } }
-    const dbGrouped = {};
-    entries.forEach(e => {
-      const d = e.entry_date;
-      if (!dbGrouped[d]) dbGrouped[d] = { date: d, production_line: selectedLineName, stages: {} };
-      if (!dbGrouped[d].stages[e.stage_key]) dbGrouped[d].stages[e.stage_key] = {};
-      dbGrouped[d].stages[e.stage_key][String(e.kva_rating)] =
-        (dbGrouped[d].stages[e.stage_key][String(e.kva_rating)] || 0) + e.quantity;
-    });
-
-    // Combine: seed entries come first (historical), then DB entries that are NOT in seed
-    const seedDates = new Set(seedLine.entries.map(e => e.date));
-    const liveEntries = Object.values(dbGrouped).filter(e => !seedDates.has(e.date));
-    const allEntries  = [...seedLine.entries, ...liveEntries].sort((a, b) => a.date.localeCompare(b.date));
-
-    // Vendor purchases: the ones already in the sheet, plus any keyed in the app.
-    const allReceipts = JSON.parse(JSON.stringify(seedLine.vendor_receipts || {}));
-    receipts.forEach(r => {
-      const d = r.receipt_date;
-      if (!allReceipts[d]) allReceipts[d] = {};
-      if (!allReceipts[d][r.wip_key]) allReceipts[d][r.wip_key] = {};
-      allReceipts[d][r.wip_key][String(r.kva_rating)] =
-        (allReceipts[d][r.wip_key][String(r.kva_rating)] || 0) + r.quantity;
-    });
-
-    return computeRunningWIP(allEntries, seedLine.opening_balances, wipDefs, allReceipts);
-  }, [selectedLineName, entries, receipts]);
-
-  // Latest WIP state (last row)
-  const latestWIP = useMemo(() => {
+  // Closing WIP on the chosen date (or the latest date) — the row to hold against the sheet
+  const snapshotRow = useMemo(() => {
     if (!wipData.length) return null;
-    return wipData[wipData.length - 1].wip;
-  }, [wipData]);
+    if (!snapshotDate) return wipData[wipData.length - 1];
+    let found = null;
+    for (const r of wipData) { if (r.date <= snapshotDate) found = r; else break; }
+    return found;
+  }, [wipData, snapshotDate]);
+  const latestWIP = snapshotRow?.wip ?? null;
+  const latestOverall = wipData.length ? wipData[wipData.length - 1].wip : null;
+
+  // Sheet history by date, for the daily grid
+  const seedByDate = useMemo(() => {
+    const m = {};
+    (seedLine?.entries || []).forEach(e => { m[e.date] = e.stages || {}; });
+    return m;
+  }, [seedLine]);
+  const sheetThrough = seedLine?.last_real_date ?? null;
 
   // Daily grid helpers
   const year  = currentDate.getFullYear();
@@ -279,17 +288,24 @@ export default function ProductionTracker() {
   const inputStages = LINE_CONFIG[selectedLineName]?.stages ?? CHINTAMANI_INPUT_STAGES;
   const wipDefs     = LINE_CONFIG[selectedLineName]?.wipDefs ?? CHINTAMANI_WIP_STAGES;
 
-  const getQty = (day, kva) => {
+  // Sheet quantity and app quantity for one cell, kept apart so the grid can show which is which
+  const getParts = (day, kva) => {
     const dateStr = fmtDate(year, month, day);
-    const match = entries.find(e => e.entry_date === dateStr && e.stage_key === selectedStage && e.kva_rating === kva);
-    return match ? match.quantity : 0;
+    const sheet = +(seedByDate[dateStr]?.[selectedStage]?.[String(kva)] || 0);
+    const app = entries
+      .filter(e => e.entry_date === dateStr && e.stage_key === selectedStage && e.kva_rating === kva)
+      .reduce((s, e) => s + (+e.quantity || 0), 0);
+    return { sheet, app };
   };
+  const getQty = (day, kva) => { const p = getParts(day, kva); return p.sheet + p.app; };
 
-  const totalJobs = useMemo(() => {
-    if (!latestWIP) return KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: 0 }), {});
-    const jobsKey = wipDefs.find(w => w.wipKey === 'WIP_JOBS');
-    return jobsKey ? latestWIP['WIP_JOBS'] || {} : {};
-  }, [latestWIP, wipDefs]);
+  const monthPrefix = fmtDate(year, month, 1).slice(0, 7);
+  const wipMonthRows = useMemo(
+    () => wipData.filter(r => r.date.startsWith(monthPrefix)),
+    [wipData, monthPrefix]);
+
+  const totalJobs = useMemo(() => latestOverall?.WIP_JOBS || {}, [latestOverall]);
+  const appCount = entries.length + receipts.length + adjustments.length;
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
@@ -302,7 +318,7 @@ export default function ProductionTracker() {
             <Factory size={24} color="var(--color-primary)" /> Production Tracker
           </h1>
           <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            Daily entry · WIP running balance · Prefilled from PRO-DX sheet
+            Daily entry · WIP running balance · Prefilled from {seedLine?.source?.split(' / ')[0] ?? 'the production sheet'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
@@ -310,7 +326,7 @@ export default function ProductionTracker() {
             className="select"
             style={{ width: '200px' }}
             value={selectedLineName}
-            onChange={e => { setSelectedLineName(e.target.value); setSelectedStage('CORE'); }}
+            onChange={e => { setSelectedLineName(e.target.value); setSelectedStage('CORE'); setActiveView('daily'); }}
           >
             {lines.map(l => <option key={l.id || l.name} value={l.name}>{l.name}</option>)}
           </select>
@@ -320,8 +336,20 @@ export default function ProductionTracker() {
         </div>
       </div>
 
+      {/* Where the sheet ends and the app takes over */}
+      {seedLine && (
+        <div className="card" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', fontSize: '0.8rem', color: 'var(--color-text-secondary)', borderLeft: '3px solid var(--color-primary)' }}>
+          Sheet history loaded: opening <strong>{seedLine.opening_date}</strong> → last entry <strong>{sheetThrough}</strong>
+          {' '}({seedLine.source}).
+          {selectedLineName === 'Chintamani'
+            ? <> Key new days from <strong>the day after {sheetThrough}</strong>; the balances below then carry on from the sheet.</>
+            : <> This line has no daily data in the live workbook.</>}
+          {appCount > 0 && <> · <strong>{appCount}</strong> row{appCount === 1 ? '' : 's'} keyed in the app.</>}
+        </div>
+      )}
+
       {/* JOBS summary KPI row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '0.75rem', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${KVA_RATINGS.length}, 1fr)`, gap: '0.75rem', marginBottom: '1.5rem' }}>
         {KVA_RATINGS.map(kva => {
           const jobs = Math.round(totalJobs[kva] || 0);
           const { bg, color } = colorForWIP(jobs);
@@ -341,7 +369,10 @@ export default function ProductionTracker() {
       {/* View toggle */}
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
         {['daily', 'wip'].map(v => (
-          <button key={v} style={tabStyle(activeView === v)} onClick={() => setActiveView(v)}>
+          <button key={v} style={tabStyle(activeView === v)} onClick={() => {
+            setActiveView(v);
+            setSelectedStage(v === 'wip' ? wipDefs[0].wipKey : inputStages[0].key);
+          }}>
             {v === 'daily' ? '📅 Daily Input Grid' : '📊 WIP Running Balance'}
           </button>
         ))}
@@ -410,12 +441,17 @@ export default function ProductionTracker() {
                       <tr key={day} style={{ borderBottom: '1px solid var(--color-border)', background: isToday ? 'rgba(108,99,255,0.06)' : 'transparent' }}>
                         <td style={{ padding: '0.5rem 1rem', fontWeight: isToday ? 700 : 400, color: isToday ? 'var(--color-primary)' : 'var(--color-text)' }}>{day}</td>
                         {KVA_RATINGS.map(kva => {
-                          const qty = getQty(day, kva);
+                          const { sheet, app } = getParts(day, kva);
+                          const qty = sheet + app;
+                          const fromApp = app !== 0;
                           return (
-                            <td key={kva} style={{ padding: '0.5rem 1rem', textAlign: 'center' }}>
-                              {qty > 0 ? (
-                                <span style={{ display: 'inline-block', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-md)', background: 'rgba(108,99,255,0.18)', color: 'var(--color-primary)', fontWeight: 700, minWidth: '32px' }}>
-                                  {Number.isInteger(qty) ? qty : qty.toFixed(2)}
+                            <td key={kva} style={{ padding: '0.5rem 1rem', textAlign: 'center' }}
+                                title={fromApp && sheet ? `sheet ${fmtQty(sheet)} + app ${fmtQty(app)}` : fromApp ? 'keyed in the app' : sheet ? 'from the sheet' : ''}>
+                              {qty !== 0 ? (
+                                <span style={{ display: 'inline-block', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-md)',
+                                               background: fromApp ? 'rgba(108,99,255,0.18)' : 'rgba(148,163,184,0.12)',
+                                               color: fromApp ? 'var(--color-primary)' : 'var(--color-text-secondary)', fontWeight: 700, minWidth: '32px' }}>
+                                  {fmtQty(qty)}
                                 </span>
                               ) : <span style={{ color: 'var(--color-text-muted)' }}>—</span>}
                             </td>
@@ -454,22 +490,30 @@ export default function ProductionTracker() {
                   </tr>
                 </thead>
                 <tbody>
-                  {wipData.slice(-60).map((row, i) => {
-                    const wipRow = row.wip?.[selectedStage.startsWith('WIP_') ? selectedStage : `WIP_${selectedStage}`] || {};
-                    const hasData = KVA_RATINGS.some(k => wipRow[k] !== 0);
+                  {wipMonthRows.length === 0 && (
+                    <tr><td colSpan={KVA_RATINGS.length + 1} style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                      No balances in {monthName}. Sheet history runs {seedLine?.opening_date} → {sheetThrough}.
+                    </td></tr>
+                  )}
+                  {wipMonthRows.map((row, i) => {
+                    const wipRow = row.wip?.[selectedStage] || {};
                     return (
                       <tr key={i} style={{ borderBottom: '1px solid var(--color-border)' }}>
                         <td style={{ padding: '0.45rem 1rem', color: 'var(--color-text-secondary)', fontFamily: 'monospace', fontSize: '0.78rem' }}>{row.date}</td>
                         {KVA_RATINGS.map(kva => {
-                          const val = +(wipRow[kva] || 0);
+                          const raw = wipRow[kva];
+                          if (raw === null || raw === undefined) {
+                            return <td key={kva} style={{ padding: '0.45rem 1rem', textAlign: 'center', color: 'var(--color-text-muted)' }} title="not counted yet">·</td>;
+                          }
+                          const val = displayWIP(raw);
                           const { bg, color } = colorForWIP(val);
                           return (
                             <td key={kva} style={{ padding: '0.45rem 1rem', textAlign: 'center' }}>
                               {val !== 0 ? (
                                 <span style={{ display: 'inline-block', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-md)', background: bg, color, fontWeight: 600, minWidth: '48px', fontSize: '0.8rem' }}>
-                                  {Number.isInteger(val) ? val : val.toFixed(1)}
+                                  {Number.isInteger(val) ? val : val.toFixed(2)}
                                 </span>
-                              ) : <span style={{ color: 'var(--color-text-muted)' }}>—</span>}
+                              ) : <span style={{ color: 'var(--color-text-muted)' }}>0</span>}
                             </td>
                           );
                         })}
@@ -487,7 +531,7 @@ export default function ProductionTracker() {
           <div className="card" style={{ width: '300px', flexShrink: 0, position: 'sticky', top: '1.5rem' }}>
             <div className="card-header">
               <h3 style={{ fontWeight: 600, margin: 0 }}>
-                {entryMode === 'receipt' ? 'Bought from vendor' : 'Add Entry'}
+                {entryMode === 'receipt' ? 'Bought from vendor' : entryMode === 'adjustment' ? 'Correct a stock' : 'Add Entry'}
               </h3>
               <button className="btn btn-ghost btn-sm" onClick={() => setShowForm(false)}><X size={18} /></button>
             </div>
@@ -495,7 +539,7 @@ export default function ProductionTracker() {
 
               {/* Made here, or bought in? These land in the same stock by different routes. */}
               <div style={{ display: 'flex', gap: '0.35rem' }}>
-                {[['production', 'Made here'], ['receipt', 'Bought in']].map(([mode, label]) => (
+                {[['production', 'Made here'], ['receipt', 'Bought in'], ['adjustment', 'Adjust']].map(([mode, label]) => (
                   <button
                     key={mode}
                     className={entryMode === mode ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
@@ -508,6 +552,11 @@ export default function ProductionTracker() {
               <div className="form-group">
                 <label className="label">Date</label>
                 <input type="date" className="input" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} />
+                {sheetThrough && formData.date && formData.date <= sheetThrough && (
+                  <div style={{ fontSize: '0.7rem', color: 'var(--color-warning)', marginTop: '0.3rem' }}>
+                    The sheet already covers this date (through {sheetThrough}). This will be added on top of the sheet&apos;s figures.
+                  </div>
+                )}
               </div>
 
               {entryMode === 'production' ? (
@@ -525,12 +574,24 @@ export default function ProductionTracker() {
                       {wipDefs.map(w => <option key={w.wipKey} value={w.wipKey}>{w.label}</option>)}
                     </select>
                   </div>
-                  <div className="form-group">
-                    <label className="label">Vendor</label>
-                    <input type="text" className="input" placeholder="Who it was bought from"
-                      value={formData.vendor}
-                      onChange={e => setFormData({ ...formData, vendor: e.target.value })} />
-                  </div>
+                  {entryMode === 'receipt' ? (
+                    <div className="form-group">
+                      <label className="label">Vendor</label>
+                      <input type="text" className="input" placeholder="Who it was bought from"
+                        value={formData.vendor}
+                        onChange={e => setFormData({ ...formData, vendor: e.target.value })} />
+                    </div>
+                  ) : (
+                    <div className="form-group">
+                      <label className="label">Why</label>
+                      <select className="select" value={formData.kind} onChange={e => setFormData({ ...formData, kind: e.target.value })}>
+                        {ADJUSTMENT_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                      </select>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', marginTop: '0.3rem' }}>
+                        Type + for found extra, − for found short or sent out. Same as the sheet&apos;s hand-typed +N / −N.
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -558,10 +619,10 @@ export default function ProductionTracker() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                           <span style={{ width: '56px', fontSize: '0.75rem', color: 'var(--color-text-secondary)', flexShrink: 0 }}>{kva} kVA</span>
                           <input
-                            type="number" min="0" step="0.01" className="input" style={{ flex: 1 }}
+                            type="number" min={entryMode === 'adjustment' ? undefined : 0} step="0.01" className="input" style={{ flex: 1 }}
                             value={formData.quantities[kva]}
                             onChange={e => setFormData({ ...formData, quantities: { ...formData.quantities, [kva]: e.target.value } })}
-                            placeholder={showConv ? 'kg' : '0'}
+                            placeholder={showConv ? 'kg' : entryMode === 'adjustment' ? '+ / −' : '0'}
                             disabled={showConv && factor === null}
                           />
                         </div>
@@ -579,10 +640,11 @@ export default function ProductionTracker() {
                 </div>
               </div>
 
-              {entryMode === 'receipt' && (
+              {entryMode !== 'production' && (
                 <div className="form-group">
-                  <label className="label">Note (optional)</label>
-                  <input type="text" className="input" placeholder="Invoice no., lot, anything useful"
+                  <label className="label">{entryMode === 'adjustment' ? 'Reason (required)' : 'Note (optional)'}</label>
+                  <input type="text" className="input"
+                    placeholder={entryMode === 'adjustment' ? 'e.g. month-end physical count' : 'Invoice no., lot, anything useful'}
                     value={formData.notes}
                     onChange={e => setFormData({ ...formData, notes: e.target.value })} />
                 </div>
@@ -603,11 +665,18 @@ export default function ProductionTracker() {
         <div className="card" style={{ marginTop: '1.5rem' }}>
           <div className="card-header">
             <h3 style={{ fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Layers size={18} color="var(--color-primary)" /> Current WIP Snapshot
+              <Layers size={18} color="var(--color-primary)" /> WIP Snapshot
               <span style={{ fontSize: '0.7rem', fontWeight: 400, color: 'var(--color-text-muted)', marginLeft: '0.5rem' }}>
-                (as of {wipData[wipData.length - 1]?.date})
+                (closing balance on {snapshotRow?.date} — compare with the same date&apos;s row in the sheet)
               </span>
             </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem' }}>
+              <label htmlFor="snapDate" style={{ color: 'var(--color-text-muted)' }}>As of</label>
+              <input id="snapDate" type="date" className="input" style={{ width: '160px' }}
+                min={seedLine?.opening_date} value={snapshotDate}
+                onChange={e => setSnapshotDate(e.target.value)} />
+              {snapshotDate && <button className="btn btn-ghost btn-sm" onClick={() => setSnapshotDate('')}>Latest</button>}
+            </div>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
@@ -623,6 +692,7 @@ export default function ProductionTracker() {
               <tbody>
                 {wipDefs.map((w, i) => {
                   const row = latestWIP[w.wipKey] || {};
+                  const counted = KVA_RATINGS.some(k => row[k] !== null && row[k] !== undefined);
                   const rowTotal = KVA_RATINGS.reduce((s, k) => s + (row[k] || 0), 0);
                   return (
                     <tr key={i} style={{ borderBottom: '1px solid var(--color-border)', background: w.wipKey === 'WIP_JOBS' ? 'rgba(108,99,255,0.04)' : 'transparent' }}>
@@ -630,6 +700,7 @@ export default function ProductionTracker() {
                         {w.label}
                       </td>
                       {KVA_RATINGS.map(kva => {
+                        if (!counted) return <td key={kva} style={{ padding: '0.6rem 1rem', textAlign: 'center', color: 'var(--color-text-muted)' }} title="not counted yet on this date">·</td>;
                         const val = displayWIP(row[kva]);
                         const { bg, color } = colorForWIP(val);
                         return (
@@ -641,7 +712,7 @@ export default function ProductionTracker() {
                         );
                       })}
                       <td style={{ padding: '0.6rem 1rem', textAlign: 'center', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                        {Number.isInteger(rowTotal) ? rowTotal : rowTotal.toFixed(1)}
+                        {counted ? (Number.isInteger(rowTotal) ? rowTotal : rowTotal.toFixed(1)) : '·'}
                       </td>
                     </tr>
                   );

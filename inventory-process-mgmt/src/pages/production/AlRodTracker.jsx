@@ -7,7 +7,7 @@ import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement,
   LineElement, Title, Tooltip, Legend,
 } from 'chart.js';
-import { computeAlRodRunningBalance, KVA_RATINGS } from '../../lib/formulaEngine';
+import { computeAlRodRunningBalance, alRodSeedRows, KVA_RATINGS } from '../../lib/formulaEngine';
 import SEED_DATA from '../../lib/seedData.js';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
@@ -17,25 +17,12 @@ ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, T
 // drawn - dispatched. Wire type and rating on a consumption entry record what the rod became;
 // they are not separate stocks. (The sheet's per-rating "drawn to date" counters are not
 // carried -- the owner confirmed on 2026-09-10 that they are unused.)
-const OPENING_KG   = SEED_DATA.al_rod?.opening_stock_kg ?? 2296;
-const OPENING_DATE = '2025-03-31';
+const OPENING_KG   = SEED_DATA.al_rod?.opening_stock_kg ?? 0;
+const OPENING_DATE = SEED_DATA.al_rod?.opening_date ?? '—';
 const SEED_THROUGH = SEED_DATA.al_rod?.last_real_date ?? null;
 
-// The sheet's daily rows, flattened into the same shape as al_rod_entries so everything
-// downstream (KPIs, running balance, chart, table) treats sheet and app entries alike.
-const SEED_ROWS = (() => {
-  const rows = [];
-  (SEED_DATA.al_rod?.entries || []).forEach(d => {
-    const base = { date: d.date, notes: 'from sheet', _seed: true };
-    if (d.receipt_kg)  rows.push({ ...base, entry_type: 'receipt',  wire_type: 'Raw Rod', kva_rating: null, quantity_kg: d.receipt_kg });
-    Object.entries(d.lv_drawn_kg || {}).forEach(([k, kg]) =>
-      rows.push({ ...base, entry_type: 'consumption', wire_type: 'LV BARE',      kva_rating: +k, quantity_kg: kg }));
-    Object.entries(d.hv_drawn_kg || {}).forEach(([k, kg]) =>
-      rows.push({ ...base, entry_type: 'consumption', wire_type: 'HV Bare Wire', kva_rating: +k, quantity_kg: kg }));
-    if (d.dispatch_kg) rows.push({ ...base, entry_type: 'dispatch', wire_type: 'Raw Rod', kva_rating: null, quantity_kg: d.dispatch_kg });
-  });
-  return rows;
-})();
+// The sheet's daily rows, in the same shape as al_rod_entries (see alRodSeedRows)
+const SEED_ROWS = alRodSeedRows(SEED_DATA.al_rod);
 
 const WIRE_TYPES  = ['Raw Rod', 'LV BARE', 'HV Bare Wire'];
 // Stored lowercase to satisfy the al_rod_entries CHECK constraint; shown capitalised.
