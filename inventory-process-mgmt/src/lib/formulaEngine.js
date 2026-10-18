@@ -285,6 +285,25 @@ export function addRowsToTree(tree, rows, dateField, keyField) {
 }
 
 /**
+ * App rows dated on or before the sheet's opening day cannot be laid over it: the opening
+ * balance already includes everything up to that day. Such rows are leftovers from an older
+ * import (the 2025 PRO-DX history once loaded by supabase_seed.sql). They are left out of
+ * every balance and counted, so a page can say so instead of drifting quietly.
+ */
+export function afterOpening(seedLine, live = {}) {
+  const open = seedLine?.opening_date || '';
+  const split = (rows, field) => {
+    const kept = [], dropped = [];
+    (rows || []).forEach(r => ((r[field] || '') > open ? kept : dropped).push(r));
+    return [kept, dropped];
+  };
+  const [entries, e0]     = split(live.entries, 'entry_date');
+  const [receipts, r0]    = split(live.receipts, 'receipt_date');
+  const [adjustments, a0] = split(live.adjustments, 'adjustment_date');
+  return { kept: { ...live, entries, receipts, adjustments }, ignored: e0.length + r0.length + a0.length };
+}
+
+/**
  * Full WIP history for one line: the sheet's history (seed) with everything keyed in the
  * app laid on top. Every page that shows a balance goes through here, so the dashboard,
  * the tracker and the sheet check can never disagree.
@@ -297,6 +316,7 @@ export function addRowsToTree(tree, rows, dateField, keyField) {
  */
 export function computeLineWIP(seedLine, wipDefs, live = {}) {
   if (!seedLine) return [];
+  live = afterOpening(seedLine, live).kept;
   const prodTree = addRowsToTree({}, live.entries, 'entry_date', 'stage_key');
   const liveEntries = Object.entries(prodTree).map(([date, stages]) => ({ date, stages, _live: true }));
   const receipts    = addRowsToTree(seedLine.vendor_receipts, live.receipts, 'receipt_date', 'wip_key');

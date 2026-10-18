@@ -11,6 +11,7 @@ import {
   SUMESH_WIP_STAGES,
   CONVERSION_FACTORS,
   computeLineWIP,
+  afterOpening,
   weightToJobs,
 } from '../../lib/formulaEngine';
 import SEED_DATA from '../../lib/seedData.js';
@@ -306,6 +307,7 @@ export default function ProductionTracker() {
 
   const totalJobs = useMemo(() => latestOverall?.WIP_JOBS || {}, [latestOverall]);
   const appCount = entries.length + receipts.length + adjustments.length;
+  const ignoredCount = seedLine ? afterOpening(seedLine, { entries, receipts, adjustments }).ignored : 0;
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
@@ -345,6 +347,12 @@ export default function ProductionTracker() {
             ? <> Key new days from <strong>the day after {sheetThrough}</strong>; the balances below then carry on from the sheet.</>
             : <> This line has no daily data in the live workbook.</>}
           {appCount > 0 && <> · <strong>{appCount}</strong> row{appCount === 1 ? '' : 's'} keyed in the app.</>}
+          {ignoredCount > 0 && (
+            <div style={{ color: 'var(--color-warning)', marginTop: '0.35rem' }}>
+              {ignoredCount} database row{ignoredCount === 1 ? ' is' : 's are'} dated on or before the sheet&apos;s opening day ({seedLine.opening_date}) and
+              {' '}left out of every balance — most likely the old 2025 import. They can be deleted.
+            </div>
+          )}
         </div>
       )}
 
