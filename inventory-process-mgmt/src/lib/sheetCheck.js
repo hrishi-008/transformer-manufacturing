@@ -237,7 +237,7 @@ export function checkWorkbook(wb, seed, live = {}) {
     if (typeof a0 === 'number') {
       const aOpen = serialToISO(a0);
       const rows = computeAlRodRunningBalance(
-        [...alRodSeedRows(seed.al_rod), ...(live.alRod || [])].sort((x, y) => String(x.date).localeCompare(String(y.date))),
+        [...alRodSeedRows(seed.al_rod), ...(live.alRod || []).filter(e => String(e.date) > seed.al_rod.opening_date)].sort((x, y) => String(x.date).localeCompare(String(y.date))),
         seed.al_rod.opening_stock_kg);
       const last = lastTypedRow(wa, Array.from({ length: 14 }, (_, j) => 1 + j), 3);
       let i = 0, bal = seed.al_rod.opening_stock_kg;

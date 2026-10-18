@@ -78,10 +78,14 @@ export default function AlRodTracker() {
   // ── Rod stock:  stock[n] = stock[n-1] + receipt[n] - consumption[n] - dispatch[n] ──
   // Sheet rows first, then anything keyed in the app, in date order. No dedupe: the sheet's
   // Al rod history was never loaded into the database, so a live row is always an addition.
+  // App rows dated on or before the opening are already inside the opening stock (or are
+  // leftovers of the old 2025 import), so they are left out and counted instead.
+  const liveRows = useMemo(() => entries.filter(e => String(e.date) > OPENING_DATE), [entries]);
+  const ignoredCount = entries.length - liveRows.length;
   const wireEntries = useMemo(() => {
-    const merged = [...SEED_ROWS, ...entries].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const merged = [...SEED_ROWS, ...liveRows].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     return computeAlRodRunningBalance(merged, OPENING_KG);
-  }, [entries]);
+  }, [liveRows]);
 
   const kpis = useMemo(() => {
     let received = 0, consumed = 0, dispatched = 0;
@@ -136,7 +140,8 @@ export default function AlRodTracker() {
       <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: '0 0 1.25rem' }}>
         Opening <strong style={{ color: 'var(--color-text)' }}>{OPENING_KG} kg</strong> on {OPENING_DATE}
         {SEED_THROUGH && <> · {SEED_ROWS.length} movements from the sheet through <strong style={{ color: 'var(--color-text)' }}>{SEED_THROUGH}</strong></>}
-        {entries.length > 0 && <> · {entries.length} entered here</>}
+        {liveRows.length > 0 && <> · {liveRows.length} entered here</>}
+        {ignoredCount > 0 && <span style={{ color: 'var(--color-warning)' }}> · {ignoredCount} older row{ignoredCount === 1 ? '' : 's'} (on or before {OPENING_DATE}) left out</span>}
       </p>
 
       {/* KPI Cards */}
