@@ -8,6 +8,7 @@ import {
   Factory, 
   Zap, 
   ClipboardCheck, 
+  FileSpreadsheet,
   FileText, 
   BarChart2, 
   Settings,
@@ -29,7 +30,8 @@ export default function Sidebar({ collapsed, onToggle }) {
     ]},
     { section: 'Production', items: [
       { name: 'Production Tracker', path: '/production/tracker', icon: Factory },
-      { name: 'Al Rod Tracker', path: '/production/al-rod', icon: Zap }
+      { name: 'Al Rod Tracker', path: '/production/al-rod', icon: Zap },
+      { name: 'Check against sheet', path: '/production/check', icon: FileSpreadsheet }
     ]},
     { section: 'Quality', items: [
       { name: 'Inspection & Dispatch', path: '/inspection', icon: ClipboardCheck }

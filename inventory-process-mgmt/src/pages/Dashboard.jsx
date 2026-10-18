@@ -6,7 +6,7 @@ import Badge from '../components/Badge';
 import { supabase } from '../lib/supabase';
 import { formatNumber, formatDate } from '../lib/dataHelpers';
 import SEED_DATA from '../lib/seedData';
-import { computeRunningWIP, CHINTAMANI_WIP_STAGES, KVA_RATINGS } from '../lib/formulaEngine';
+import { computeLineWIP, calcPassRate, CHINTAMANI_WIP_STAGES, KVA_RATINGS } from '../lib/formulaEngine';
 
 import {
   Chart as ChartJS, CategoryScale, LinearScale, BarElement,
@@ -22,6 +22,8 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState([]);
   const [recentEntries, setRecentEntries] = useState([]);
+  const [live, setLive] = useState({ entries: [], receipts: [], adjustments: [] });
+  const [inspections, setInspections] = useState([]);
 
   useEffect(() => {
     async function loadData() {
@@ -34,8 +36,22 @@ export default function Dashboard() {
           setItems(SEED_DATA.items || []);
         }
 
-        const { data: entries } = await supabase.from('production_entries').select('*').limit(20).order('entry_date', { ascending: false });
-        setRecentEntries(entries || []);
+        // Every Chintamani row keyed in the app, so the dashboard's balances match the tracker's
+        const all = async (table, dateField) => {
+          const { data, error } = await supabase.from(table).select('*')
+            .eq('production_line_name', 'Chintamani').order(dateField, { ascending: true });
+          return error ? [] : (data || []);
+        };
+        const [entries, receipts, adjustments] = await Promise.all([
+          all('production_entries', 'entry_date'),
+          all('vendor_receipts', 'receipt_date'),
+          all('stock_adjustments', 'adjustment_date'),
+        ]);
+        setLive({ entries, receipts, adjustments });
+        setRecentEntries(entries.slice(-20).reverse());
+
+        const { data: insp } = await supabase.from('inspections').select('qty_offered, qty_good');
+        setInspections(insp || []);
       } catch (err) {
         setItems(SEED_DATA.items || []);
       } finally {
@@ -45,11 +61,26 @@ export default function Dashboard() {
     loadData();
   }, []);
 
-  // Compute live WIP running balances from seed data
-  const wipResults = useMemo(() => {
-    const chin = SEED_DATA.chintamani;
-    return computeRunningWIP(chin.entries, chin.opening_balances, CHINTAMANI_WIP_STAGES, chin.vendor_receipts || {});
+  // WIP running balances: sheet history + app rows, the same merge the tracker uses
+  const wipResults = useMemo(
+    () => computeLineWIP(SEED_DATA.chintamani, CHINTAMANI_WIP_STAGES, live),
+    [live]);
+
+  // Until anything is keyed in the app, show the sheet's last days as the recent activity
+  const sheetRecent = useMemo(() => {
+    const rows = [];
+    (SEED_DATA.chintamani?.entries || []).slice(-3).reverse().forEach(e =>
+      Object.entries(e.stages || {}).forEach(([stage, vals]) =>
+        Object.entries(vals).forEach(([kva, q]) =>
+          rows.push({ stage_key: stage, entry_date: `${e.date} (sheet)`, kva_rating: kva, quantity: +(+q).toFixed(2) }))));
+    return rows.slice(0, 20);
   }, []);
+
+  const inspectionPass = useMemo(() => {
+    const offered = inspections.reduce((s, i) => s + (i.qty_offered || 0), 0);
+    const good    = inspections.reduce((s, i) => s + (i.qty_good || 0), 0);
+    return offered ? calcPassRate(good, offered) : null;
+  }, [inspections]);
 
   const latestWip = useMemo(() => {
     if (!wipResults.length) return {};
@@ -72,10 +103,10 @@ export default function Dashboard() {
   }, [items]);
 
   const barChartData = {
-    labels: ['10 kVA', '16 kVA', '25 kVA', '63 kVA', '100 kVA'],
+    labels: KVA_RATINGS.map(k => `${k} kVA`),
     datasets: [
       {
-        label: 'WIP Stock (Chintamani)',
+        label: 'Finished jobs (Chintamani)',
         data: KVA_RATINGS.map(k => latestWip.WIP_JOBS?.[k] || 0),
         backgroundColor: 'rgba(108, 99, 255, 0.8)',
         borderColor: '#6c63ff',
@@ -99,7 +130,7 @@ export default function Dashboard() {
     labels: ['Pass', 'NG (Fail)'],
     datasets: [
       {
-        data: [96.6, 3.4],
+        data: inspectionPass === null ? [0, 0] : [inspectionPass, 100 - inspectionPass],
         backgroundColor: ['rgba(0, 212, 170, 0.8)', 'rgba(255, 107, 107, 0.8)'],
         borderWidth: 0,
       }
@@ -144,7 +175,7 @@ export default function Dashboard() {
           loading={loading} 
         />
         <KPICard 
-          title="Historical Log Rows" 
+          title={`Days on record (to ${wipResults[wipResults.length - 1]?.date ?? '—'})`}
           value={wipResults.length} 
           icon={Factory} 
           color="warning" 
@@ -176,7 +207,9 @@ export default function Dashboard() {
               <div style={{ width: '200px', height: '200px', borderRadius: '50%', border: '20px solid rgba(255,255,255,0.05)', animation: 'pulse 1.5s infinite' }}></div>
             ) : (
               <div style={{ width: '100%', height: '100%' }}>
-                <Doughnut data={doughnutData} options={doughnutOptions} />
+                {inspectionPass === null
+                  ? <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-muted)' }}>No inspections recorded yet</div>
+                  : <Doughnut data={doughnutData} options={doughnutOptions} />}
               </div>
             )}
           </div>
@@ -205,11 +238,7 @@ export default function Dashboard() {
           <h3 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: '1rem', color: '#fff' }}>Recent Activity</h3>
           <DataTable 
             loading={loading}
-            data={recentEntries.length ? recentEntries : [
-              { stage_key: 'CORE', entry_date: '2026-05-08', kva_rating: 63, quantity: 20 },
-              { stage_key: 'TANKING', entry_date: '2026-05-07', kva_rating: 10, quantity: 15 },
-              { stage_key: 'DISPATCH', entry_date: '2026-05-06', kva_rating: 25, quantity: 12 }
-            ]}
+            data={recentEntries.length ? recentEntries : sheetRecent}
             columns={[
               { key: 'stage_key', label: 'Stage', render: (val) => (
                 <Badge label={val || 'Entry'} variant="primary" size="sm" />

@@ -11,6 +11,7 @@ const Inward = lazy(() => import('./pages/inventory/Inward'));
 const Issue = lazy(() => import('./pages/inventory/Issue'));
 const ProductionTracker = lazy(() => import('./pages/production/ProductionTracker'));
 const AlRodTracker = lazy(() => import('./pages/production/AlRodTracker'));
+const SheetCheck = lazy(() => import('./pages/production/SheetCheck'));
 const Inspection = lazy(() => import('./pages/inspection/Inspection'));
 const Tenders = lazy(() => import('./pages/orders/Tenders'));
 const Reports = lazy(() => import('./pages/reports/Reports'));
@@ -77,6 +78,7 @@ export default function App() {
             <Route path="/inventory/issue" element={<ProtectedRoute><Issue /></ProtectedRoute>} />
             <Route path="/production/tracker" element={<ProtectedRoute><ProductionTracker /></ProtectedRoute>} />
             <Route path="/production/al-rod" element={<ProtectedRoute><AlRodTracker /></ProtectedRoute>} />
+            <Route path="/production/check" element={<ProtectedRoute><SheetCheck /></ProtectedRoute>} />
             <Route path="/inspection" element={<ProtectedRoute><Inspection /></ProtectedRoute>} />
             <Route path="/tenders" element={<ProtectedRoute><Tenders /></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
