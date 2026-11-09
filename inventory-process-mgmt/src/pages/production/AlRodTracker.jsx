@@ -2,7 +2,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { Line } from 'react-chartjs-2';
 import KPICard from '../../components/KPICard';
-import { Layers, ArrowDownToLine, ArrowUpFromLine, Activity, Save } from 'lucide-react';
+import { Layers, ArrowDownToLine, ArrowUpFromLine, Activity, Cable } from 'lucide-react';
+import { useAuth } from '../../lib/AuthContext';
+import { todayISO, friendlyDate } from '../../lib/dates';
+import { recall, remember } from '../../lib/formMemory';
+import {
+  Step, Field, ChoiceCards, ChoiceChips, DateQuick, NumberInput, MoreDetails, FormMessage, FormActions,
+} from '../../components/form/FormKit';
+import { useToast, friendlyError } from '../../components/form/Toast';
 import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement,
   LineElement, Title, Tooltip, Legend,
@@ -24,23 +31,34 @@ const SEED_THROUGH = SEED_DATA.al_rod?.last_real_date ?? null;
 // The sheet's daily rows, in the same shape as al_rod_entries (see alRodSeedRows)
 const SEED_ROWS = alRodSeedRows(SEED_DATA.al_rod);
 
-const WIRE_TYPES  = ['Raw Rod', 'LV BARE', 'HV Bare Wire'];
-// Stored lowercase to satisfy the al_rod_entries CHECK constraint; shown capitalised.
-const ENTRY_TYPES = ['receipt', 'consumption', 'dispatch'];
+// What the rod was drawn into. Receipts and dispatches are always plain rod.
+const DRAWN_INTO = ['LV BARE', 'HV Bare Wire'];
 const titleCase = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+// entry_type values are stored lowercase to satisfy the al_rod_entries CHECK constraint.
+const ROD_ACTIONS = [
+  { value: 'receipt',     label: 'Rod received',        icon: ArrowDownToLine, description: 'A delivery of aluminium rod came in' },
+  { value: 'consumption', label: 'Rod drawn into wire', icon: Cable,           description: 'Rod used to make LV or HV bare wire' },
+  { value: 'dispatch',    label: 'Rod sent out',        icon: ArrowUpFromLine, description: 'Rod sent out of the factory' },
+];
 
 
 export default function AlRodTracker() {
+  const { user, tenant } = useAuth();
+  const toast = useToast();
   const [entries, setEntries]   = useState([]);   // live rows from al_rod_entries
   const [loading, setLoading]   = useState(true);
-  const [formData, setFormData] = useState({
+  const [saving, setSaving]     = useState(false);
+  const [formError, setFormError] = useState('');
+  const [formData, setFormData] = useState(() => ({
     entry_type: 'receipt',
-    wire_type:  'Raw Rod',
+    wire_type:  recall('alrod.wire', 'LV BARE'),
     kva_rating: '',
-    date:       new Date().toISOString().split('T')[0],
+    date:       todayISO(),
     quantity_kg: '',
     notes:      '',
-  });
+  }));
+  const set = patch => { setFormError(''); setFormData(f => ({ ...f, ...patch })); };
 
   useEffect(() => { fetchEntries(); }, []);
 
@@ -58,20 +76,34 @@ export default function AlRodTracker() {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    const kg = parseFloat(formData.quantity_kg);
+    if (!formData.date) return setFormError('Choose the date.');
+    if (!(kg > 0)) return setFormError('Type the weight in kg (more than zero).');
+    // RLS on al_rod_entries checks tenant_id = current_tenant_id(); without it every save is refused.
+    if (!tenant?.id) return setFormError('Your login is not linked to the company yet. Sign out and back in, or ask your admin.');
+    const isUse = formData.entry_type === 'consumption';
+    setSaving(true);
     try {
       const { error } = await supabase.from('al_rod_entries').insert([{
+        tenant_id:   tenant.id,
         entry_type:  formData.entry_type,
-        wire_type:   formData.wire_type,
-        kva_rating:  formData.kva_rating ? parseInt(formData.kva_rating) : null,
+        wire_type:   isUse ? formData.wire_type : 'Raw Rod',
+        kva_rating:  isUse && formData.kva_rating ? parseInt(formData.kva_rating) : null,
         date:        formData.date,
-        quantity_kg: parseFloat(formData.quantity_kg),
+        quantity_kg: kg,
         notes:       formData.notes,
+        created_by:  user?.id,
       }]);
       if (error) throw error;
-      setFormData({ ...formData, quantity_kg: '', notes: '' });
+      if (isUse) remember('alrod.wire', formData.wire_type);
+      const what = ROD_ACTIONS.find(a => a.value === formData.entry_type)?.label.toLowerCase();
+      toast.success(`Saved: ${kg} kg ${what} on ${friendlyDate(formData.date)}.`);
+      setFormData(f => ({ ...f, quantity_kg: '', notes: '' }));
       fetchEntries();
     } catch (err) {
-      alert('Failed to save: ' + err.message);
+      setFormError(friendlyError(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -163,49 +195,49 @@ export default function AlRodTracker() {
         </div>
 
         {/* Add Entry form */}
-        <div className="card" style={{ flex: 1, minWidth: '280px' }}>
-          <div className="card-header"><h3 style={{ fontWeight: 600, margin: 0 }}>Add Entry</h3></div>
+        <div className="card" style={{ flex: 1, minWidth: '340px' }}>
+          <div className="card-header"><h3 style={{ fontWeight: 600, margin: 0 }}>Add a rod movement</h3></div>
           <div className="card-body">
-            <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-              <div className="form-group">
-                <label className="label">Entry Type</label>
-                <select className="select" value={formData.entry_type} onChange={e => setFormData({ ...formData, entry_type: e.target.value })}>
-                  {ENTRY_TYPES.map(t => <option key={t} value={t}>{titleCase(t)}</option>)}
-                </select>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
-                  <label className="label">Wire Type</label>
-                  <select className="select" value={formData.wire_type} onChange={e => setFormData({ ...formData, wire_type: e.target.value })}>
-                    {WIRE_TYPES.map(t => <option key={t}>{t}</option>)}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="label">kVA</label>
-                  <select className="select" value={formData.kva_rating} onChange={e => setFormData({ ...formData, kva_rating: e.target.value })}
-                    disabled={formData.entry_type !== 'consumption'}>
-                    <option value="">—</option>
-                    {KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}
-                  </select>
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
-                  <label className="label">Date</label>
-                  <input type="date" className="input" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} required />
-                </div>
-                <div className="form-group">
-                  <label className="label">Qty (kg)</label>
-                  <input type="number" step="0.01" min="0" className="input" value={formData.quantity_kg} onChange={e => setFormData({ ...formData, quantity_kg: e.target.value })} required />
-                </div>
-              </div>
-              <div className="form-group">
-                <label className="label">Notes</label>
-                <input type="text" className="input" value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} />
-              </div>
-              <button type="submit" className="btn btn-primary" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}>
-                <Save size={16} /> Save Entry
-              </button>
+            <form onSubmit={handleSave} className="fk-form" noValidate>
+              <Step n={1} title="What happened?">
+                <ChoiceCards options={ROD_ACTIONS} value={formData.entry_type} onChange={v => set({ entry_type: v })} ariaLabel="What happened" />
+              </Step>
+
+              {formData.entry_type === 'consumption' && (
+                <Step n={2} title="Drawn into">
+                  <ChoiceChips options={DRAWN_INTO} value={formData.wire_type} onChange={v => set({ wire_type: v })} ariaLabel="Drawn into" />
+                  <Field label="For which kVA?" optional>
+                    <ChoiceChips small allowNone options={KVA_RATINGS.map(k => ({ value: String(k), label: `${k}` }))}
+                      value={formData.kva_rating} onChange={v => set({ kva_rating: v })} ariaLabel="kVA" />
+                  </Field>
+                </Step>
+              )}
+
+              <Step n={formData.entry_type === 'consumption' ? 3 : 2} title="Which day?">
+                <DateQuick value={formData.date} onChange={v => set({ date: v })} />
+              </Step>
+
+              <Step n={formData.entry_type === 'consumption' ? 4 : 3} title="How much?">
+                <NumberInput large unit="kg" value={formData.quantity_kg} onChange={v => set({ quantity_kg: v })} aria-label="Weight in kg" />
+                {parseFloat(formData.quantity_kg) > 0 && !loading && (() => {
+                  const kg = parseFloat(formData.quantity_kg);
+                  const after = kpis.stock + (formData.entry_type === 'receipt' ? kg : -kg);
+                  return (
+                    <FormMessage tone={after < 0 ? 'warn' : 'info'}>
+                      Rod stock after this: <strong>{after.toFixed(1)} kg</strong> (now {kpis.stock.toFixed(1)} kg)
+                      {after < 0 && <> — that is below zero. Check the weight, or record the rod received first.</>}
+                    </FormMessage>
+                  );
+                })()}
+              </Step>
+
+              <MoreDetails filled={formData.notes ? 1 : 0}>
+                <Field label="Note" hint="Challan number, supplier, anything useful later" htmlFor="rod-note">
+                  <input id="rod-note" type="text" className="input" value={formData.notes} onChange={e => set({ notes: e.target.value })} />
+                </Field>
+              </MoreDetails>
+
+              <FormActions error={formError} saving={saving} saveLabel="Save" />
             </form>
           </div>
         </div>

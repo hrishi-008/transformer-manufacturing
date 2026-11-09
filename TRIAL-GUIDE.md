@@ -27,18 +27,26 @@ them, and keying them again would count them twice. (The form warns you if you p
 
 ## Every day — keying
 
-**Production Tracker → Add Entry**
+**Production Tracker** has three buttons at the top. Each one opens the same form; the form asks
+the questions in order (what happened → which day → how many), so you only answer what applies.
 
-| What happened | Choose | Then |
+| What happened | Press | Then |
 |---|---|---|
-| Something was made (core, winding, CCA, tanking, dispatch, sent to Sumesh) | **Made here** | Pick the stage and type the number for each kVA |
-| Wire made, and you have the weight | **Made here**, tick **"Enter kilograms"** | Type kg. The app divides by the same factor the sheet uses and shows the result |
-| Finished jobs or material bought from outside (the sheet's `+33`, `+40` …) | **Bought in** | Pick the stock it goes into, name the vendor |
-| Tanks received | **Bought in** → TANK STOCK | Name the vendor |
-| Month-end physical count shows a different figure | **Adjust** → Stock count correction | Type **+** if you found more, **−** if less. Give a reason |
-| CCA or jobs sent out, coils scrapped (the sheet's `−20`, `−81` …) | **Adjust** → Sent out / scrapped | Type a **−** number. Give a reason |
+| Work done today at any stage (core, winding, CCA, tanking, dispatch, sent to Sumesh) | **Add today's work** | One grid for the whole day: stages down, kVA across — like a row of the sheet. Type only the boxes you need. **Enter** moves to the next box. One **Save the day** saves it all |
+| Work done on an earlier day | Click that **day** in the daily grid | The same form opens with that date already chosen |
+| Wire made and you weighed it | **Add today's work**, switch the wire row from **Jobs** to **kg** | Type kg. Under each box the app shows the jobs, using the same kg-per-job figure as the sheet |
+| Coils wound and you counted coils | Switch the winding row from **Jobs** to **coils** | Type coils. The app works out sets (3 LV coils / 12 HV coils = 1 set) |
+| Finished jobs or material bought from outside (the sheet's `+33`, `+40` …) | **Bought in** | Tap what came in, write or tap the vendor, type how many |
+| Tanks received | **Bought in** → **Tanks** | Tap or write the vendor |
+| Physical count shows a different figure | **Fix stock** → **We counted the stock** | Type **what you counted**. The app shows what it has and works out the + / − for you. Leave a kVA empty if you did not count it |
+| CCA or jobs sent out, coils scrapped (the sheet's `−20`, `−81` …) | **Fix stock** → **Sent out or scrapped** | Type how many went out — no minus sign needed. Tap a reason |
 
-**Al Rod Tracker → Add Entry** for rod received, rod drawn into LV or HV wire, and rod dispatched.
+**Al Rod Tracker** — tap **Rod received**, **Rod drawn into wire** or **Rod sent out**, type the kg.
+The form shows the rod stock after your entry before you save.
+
+The app remembers your last choices (vendor names, DISCOM, kVA, kg or jobs) on this computer, and
+shows a green **Saved** message in the top-right corner after every save. If something is missing,
+it says what in plain words next to the Save button.
 
 > Rule of thumb: **anything you type by hand onto the end of an Excel formula has a button in
 > the app.** Use the button instead.

@@ -1,21 +1,38 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
-import { ClipboardCheck, ShieldCheck, Truck, Plus, Save, X } from 'lucide-react';
+import { ClipboardCheck, ShieldCheck, Truck, Plus } from 'lucide-react';
 import { Doughnut, Bar } from 'react-chartjs-2';
 import {
   Chart as ChartJS, ArcElement, Tooltip, Legend,
   CategoryScale, LinearScale, BarElement,
 } from 'chart.js';
-import { calcPassRate } from '../../lib/formulaEngine';
+import { calcPassRate, KVA_RATINGS } from '../../lib/formulaEngine';
+import Modal from '../../components/Modal';
+import { todayISO, friendlyDate } from '../../lib/dates';
+import { recall, remember, rememberInList, suggestionsFor } from '../../lib/formMemory';
+import {
+  Step, Field, ChoiceCards, ChoiceChips, DateQuick, NumberInput, SuggestInput, MoreDetails, FormMessage, FormActions,
+} from '../../components/form/FormKit';
+import { useToast, friendlyError } from '../../components/form/Toast';
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement);
 
 const DISCOMS = ['PGVCL', 'MGVCL', 'UGVCL', 'DGVCL', 'BESCOM', 'HESCOM', 'Other'];
-const KVA_RATINGS = [10, 16, 25, 63, 100];
+
+const RECORD_TYPES = [
+  { value: 'results',    label: 'Inspection result', icon: ClipboardCheck, description: 'How many were offered and how many passed' },
+  { value: 'ic',         label: 'IC certificate',    icon: ShieldCheck,    description: 'Inspection certificate received from the DISCOM' },
+  { value: 'dispatches', label: 'Sent to vendor',    icon: Truck,          description: 'Sets dispatched to a vendor' },
+];
+const kvaOptions = KVA_RATINGS.map(k => ({ value: String(k), label: `${k}` }));
 
 export default function Inspection() {
   const { tenant } = useAuth();
+  const toast = useToast();
+  const [recordType, setRecordType] = useState('results');
+  const [saving, setSaving]         = useState(false);
+  const [formError, setFormError]   = useState('');
   const [activeTab, setActiveTab]     = useState('results');
   const [inspections, setInspections] = useState([]);
   const [icRecords, setIcRecords]     = useState([]);
@@ -24,9 +41,9 @@ export default function Inspection() {
   const [showForm, setShowForm]       = useState(false);
 
   const [inspForm, setInspForm] = useState({
-    date: new Date().toISOString().split('T')[0],
-    discom: 'PGVCL',
-    kva: '63',
+    date: todayISO(),
+    discom: recall('insp.discom', 'PGVCL'),
+    kva: recall('insp.kva', '63'),
     qty_offered: '',
     qty_good: '',
     qty_ng: '',
@@ -34,9 +51,9 @@ export default function Inspection() {
   });
 
   const [icForm, setIcForm] = useState({
-    date: new Date().toISOString().split('T')[0],
-    discom: 'PGVCL',
-    kva: '63',
+    date: todayISO(),
+    discom: recall('insp.discom', 'PGVCL'),
+    kva: recall('insp.kva', '63'),
     ic_number: '',
     qty_ok: '',
     qty_out: '',
@@ -44,9 +61,9 @@ export default function Inspection() {
   });
 
   const [dispForm, setDispForm] = useState({
-    date: new Date().toISOString().split('T')[0],
+    date: todayISO(),
     vendor: '',
-    kva: '63',
+    kva: recall('insp.kva', '63'),
     sets_dispatched: '',
     notes: '',
   });
@@ -118,52 +135,91 @@ export default function Inspection() {
     },
   };
 
-  const handleSaveInsp = async (e) => {
+  const openForm = () => { setRecordType(activeTab); setFormError(''); setShowForm(true); };
+  const setInsp = patch => { setFormError(''); setInspForm(p => ({ ...p, ...patch })); };
+  const setIc   = patch => { setFormError(''); setIcForm(p => ({ ...p, ...patch })); };
+  const setDisp = patch => { setFormError(''); setDispForm(p => ({ ...p, ...patch })); };
+
+  // Shared save: check, insert, say what happened, show the tab where the new row lands.
+  const save = async (table, row, problem, message, after) => {
+    if (problem) { setFormError(problem); return; }
+    if (!tenant?.id) { setFormError('Your login is not linked to the company yet. Please tell your admin.'); return; }
+    setSaving(true);
+    const { error } = await supabase.from(table).insert([{ tenant_id: tenant.id, ...row }]);
+    setSaving(false);
+    if (error) { setFormError(friendlyError(error)); return; }
+    after?.();
+    toast.success(message);
+    setShowForm(false);
+    setActiveTab(recordType);
+    fetchAll();
+  };
+
+  const offered = parseInt(inspForm.qty_offered);
+  const good    = parseInt(inspForm.qty_good);
+  const failed  = !isNaN(offered) && !isNaN(good) ? offered - good : null;
+
+  const handleSaveInsp = (e) => {
     e.preventDefault();
-    const ng = parseInt(inspForm.qty_offered) - parseInt(inspForm.qty_good);
-    const { error } = await supabase.from('inspections').insert([{
-      tenant_id:   tenant.id,
+    const problem = !inspForm.date ? 'Choose the date.'
+      : !(offered > 0) ? 'Type how many were offered for inspection.'
+      : isNaN(good) || good < 0 ? 'Type how many passed (0 if none).'
+      : good > offered ? 'Passed cannot be more than offered. Please check the numbers.'
+      : '';
+    save('inspections', {
       date:        inspForm.date,
       discom:      inspForm.discom,
       kva:         parseInt(inspForm.kva),
-      qty_offered: parseInt(inspForm.qty_offered),
-      qty_good:    parseInt(inspForm.qty_good),
-      qty_ng:      isNaN(ng) ? parseInt(inspForm.qty_ng || 0) : ng,
-      pass_rate:   calcPassRate(parseInt(inspForm.qty_good), parseInt(inspForm.qty_offered)),
+      qty_offered: offered,
+      qty_good:    good,
+      qty_ng:      failed ?? parseInt(inspForm.qty_ng || 0),
+      pass_rate:   calcPassRate(good, offered),
       notes:       inspForm.notes,
-    }]);
-    if (!error) { setShowForm(false); fetchAll(); }
-    else alert('Save error: ' + error.message);
+    }, problem, `Saved: ${good} of ${offered} passed (${inspForm.kva} kVA, ${inspForm.discom}) on ${friendlyDate(inspForm.date)}.`, () => {
+      remember('insp.discom', inspForm.discom);
+      remember('insp.kva', inspForm.kva);
+      setInspForm(p => ({ ...p, qty_offered: '', qty_good: '', qty_ng: '', notes: '' }));
+    });
   };
 
-  const handleSaveIC = async (e) => {
+  const handleSaveIC = (e) => {
     e.preventDefault();
-    const { error } = await supabase.from('ic_certificates').insert([{
-      tenant_id:  tenant.id,
+    const problem = !icForm.date ? 'Choose the date.'
+      : !icForm.ic_number.trim() ? 'Type the IC (certificate) number.'
+      : !(parseInt(icForm.qty_ok) >= 0) ? 'Type the quantity cleared (Qty OK).'
+      : '';
+    save('ic_certificates', {
       date:       icForm.date,
       discom:     icForm.discom,
       kva:        parseInt(icForm.kva),
-      ic_number:  icForm.ic_number,
+      ic_number:  icForm.ic_number.trim(),
       qty_ok:     parseInt(icForm.qty_ok),
       qty_out:    parseInt(icForm.qty_out || 0),
       notes:      icForm.notes,
-    }]);
-    if (!error) { setShowForm(false); fetchAll(); }
-    else alert('Save error: ' + error.message);
+    }, problem, `Saved IC ${icForm.ic_number.trim()} for ${icForm.kva} kVA.`, () => {
+      remember('insp.discom', icForm.discom);
+      remember('insp.kva', icForm.kva);
+      setIcForm(p => ({ ...p, ic_number: '', qty_ok: '', qty_out: '', notes: '' }));
+    });
   };
 
-  const handleSaveDisp = async (e) => {
+  const handleSaveDisp = (e) => {
     e.preventDefault();
-    const { error } = await supabase.from('dispatches').insert([{
-      tenant_id:       tenant.id,
+    const problem = !dispForm.date ? 'Choose the date.'
+      : !dispForm.vendor.trim() ? 'Write which vendor the sets went to.'
+      : !(parseInt(dispForm.sets_dispatched) > 0) ? 'Type how many sets were sent.'
+      : '';
+    save('dispatches', {
       date:            dispForm.date,
-      vendor:          dispForm.vendor,
+      vendor:          dispForm.vendor.trim(),
       kva:             parseInt(dispForm.kva),
       sets_dispatched: parseInt(dispForm.sets_dispatched),
       notes:           dispForm.notes,
-    }]);
-    if (!error) { setShowForm(false); fetchAll(); }
-    else alert('Save error: ' + error.message);
+    }, problem, `Saved: ${dispForm.sets_dispatched} sets of ${dispForm.kva} kVA sent to ${dispForm.vendor.trim()}.`, () => {
+      rememberInList('dispatch.vendors', dispForm.vendor);
+      remember('insp.kva', dispForm.kva);
+      setDispForm(p => ({ ...p, sets_dispatched: '', notes: '' }));
+    });
   };
 
   const tabStyle = (t) => ({
@@ -185,8 +241,8 @@ export default function Inspection() {
             Formula: Pass Rate = Good ÷ Offered × 100
           </p>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowForm(true)}>
-          <Plus size={18} /> Add Record
+        <button className="btn btn-primary" onClick={openForm}>
+          <Plus size={18} /> Add record
         </button>
       </div>
 
@@ -328,82 +384,96 @@ export default function Inspection() {
       )}
 
       {/* ── Add Record Modal ── */}
-      {showForm && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
-          <div className="card" style={{ width: '480px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div className="card-header">
-              <h3 style={{ fontWeight: 600, margin: 0 }}>
-                {activeTab === 'results' ? 'Add Inspection Result' : activeTab === 'ic' ? 'Add IC Certificate' : 'Add Vendor Dispatch'}
-              </h3>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowForm(false)}><X size={18} /></button>
-            </div>
-            <div className="card-body">
-              {activeTab === 'results' && (
-                <form onSubmit={handleSaveInsp} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">Date</label><input type="date" className="input" value={inspForm.date} onChange={e => setInspForm(p => ({...p, date: e.target.value}))} required /></div>
-                    <div className="form-group"><label className="label">DISCOM</label><select className="select" value={inspForm.discom} onChange={e => setInspForm(p => ({...p, discom: e.target.value}))}>{DISCOMS.map(d => <option key={d}>{d}</option>)}</select></div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">kVA</label><select className="select" value={inspForm.kva} onChange={e => setInspForm(p => ({...p, kva: e.target.value}))}>{KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}</select></div>
-                    <div className="form-group"><label className="label">Offered</label><input type="number" min="0" className="input" value={inspForm.qty_offered} onChange={e => setInspForm(p => ({...p, qty_offered: e.target.value}))} required /></div>
-                    <div className="form-group"><label className="label">Good</label><input type="number" min="0" className="input" value={inspForm.qty_good} onChange={e => setInspForm(p => ({...p, qty_good: e.target.value}))} required /></div>
-                  </div>
-                  {inspForm.qty_offered && inspForm.qty_good && (
-                    <div style={{ background: 'rgba(0,212,170,0.08)', border: '1px solid rgba(0,212,170,0.2)', borderRadius: 'var(--radius-md)', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Pass Rate:</span>
-                      <strong style={{ color: 'var(--color-success)' }}>{calcPassRate(parseInt(inspForm.qty_good), parseInt(inspForm.qty_offered)).toFixed(1)}%</strong>
-                    </div>
-                  )}
-                  <div className="form-group"><label className="label">Notes</label><input type="text" className="input" value={inspForm.notes} onChange={e => setInspForm(p => ({...p, notes: e.target.value}))} /></div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowForm(false)}>Cancel</button>
-                    <button type="submit" className="btn btn-primary" style={{ flex: 1 }}><Save size={16} /> Save</button>
-                  </div>
-                </form>
-              )}
-              {activeTab === 'ic' && (
-                <form onSubmit={handleSaveIC} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">Date</label><input type="date" className="input" value={icForm.date} onChange={e => setIcForm(p => ({...p, date: e.target.value}))} required /></div>
-                    <div className="form-group"><label className="label">IC Number</label><input type="text" className="input" value={icForm.ic_number} onChange={e => setIcForm(p => ({...p, ic_number: e.target.value}))} required /></div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">DISCOM</label><select className="select" value={icForm.discom} onChange={e => setIcForm(p => ({...p, discom: e.target.value}))}>{DISCOMS.map(d => <option key={d}>{d}</option>)}</select></div>
-                    <div className="form-group"><label className="label">kVA</label><select className="select" value={icForm.kva} onChange={e => setIcForm(p => ({...p, kva: e.target.value}))}>{KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}</select></div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">Qty OK</label><input type="number" min="0" className="input" value={icForm.qty_ok} onChange={e => setIcForm(p => ({...p, qty_ok: e.target.value}))} required /></div>
-                    <div className="form-group"><label className="label">Qty Out</label><input type="number" min="0" className="input" value={icForm.qty_out} onChange={e => setIcForm(p => ({...p, qty_out: e.target.value}))} /></div>
-                  </div>
-                  <div className="form-group"><label className="label">Notes</label><input type="text" className="input" value={icForm.notes} onChange={e => setIcForm(p => ({...p, notes: e.target.value}))} /></div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowForm(false)}>Cancel</button>
-                    <button type="submit" className="btn btn-primary" style={{ flex: 1 }}><Save size={16} /> Save</button>
-                  </div>
-                </form>
-              )}
-              {activeTab === 'dispatches' && (
-                <form onSubmit={handleSaveDisp} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">Date</label><input type="date" className="input" value={dispForm.date} onChange={e => setDispForm(p => ({...p, date: e.target.value}))} required /></div>
-                    <div className="form-group"><label className="label">Vendor</label><input type="text" className="input" value={dispForm.vendor} onChange={e => setDispForm(p => ({...p, vendor: e.target.value}))} required /></div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                    <div className="form-group"><label className="label">kVA</label><select className="select" value={dispForm.kva} onChange={e => setDispForm(p => ({...p, kva: e.target.value}))}>{KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}</select></div>
-                    <div className="form-group"><label className="label">Sets Dispatched</label><input type="number" min="1" className="input" value={dispForm.sets_dispatched} onChange={e => setDispForm(p => ({...p, sets_dispatched: e.target.value}))} required /></div>
-                  </div>
-                  <div className="form-group"><label className="label">Notes</label><input type="text" className="input" value={dispForm.notes} onChange={e => setDispForm(p => ({...p, notes: e.target.value}))} /></div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowForm(false)}>Cancel</button>
-                    <button type="submit" className="btn btn-primary" style={{ flex: 1 }}><Save size={16} /> Save</button>
-                  </div>
-                </form>
-              )}
-            </div>
-          </div>
+      <Modal
+        isOpen={showForm}
+        onClose={() => setShowForm(false)}
+        closeOnOverlay={false}
+        size="lg"
+        title="Add a record"
+        bodyClassName="fk-modal-body"
+      >
+        <div className="fk-form">
+          <Step n={1} title="What do you want to record?">
+            <ChoiceCards options={RECORD_TYPES} value={recordType} onChange={v => { setRecordType(v); setFormError(''); }} ariaLabel="Record type" />
+          </Step>
+
+          {recordType === 'results' && (
+            <form onSubmit={handleSaveInsp} className="fk-form" noValidate>
+              <Step n={2} title="Which day?"><DateQuick value={inspForm.date} onChange={v => setInsp({ date: v })} /></Step>
+              <Step n={3} title="Which DISCOM and kVA?">
+                <ChoiceChips options={DISCOMS} value={inspForm.discom} onChange={v => setInsp({ discom: v })} ariaLabel="DISCOM" />
+                <ChoiceChips options={kvaOptions} value={inspForm.kva} onChange={v => setInsp({ kva: v })} ariaLabel="kVA" />
+              </Step>
+              <Step n={4} title="How many?">
+                <div className="fk-two">
+                  <Field label="Offered for inspection" required htmlFor="ins-off">
+                    <NumberInput id="ins-off" large unit="nos" value={inspForm.qty_offered} onChange={v => setInsp({ qty_offered: v })} />
+                  </Field>
+                  <Field label="Passed" required htmlFor="ins-good">
+                    <NumberInput id="ins-good" large unit="nos" value={inspForm.qty_good} onChange={v => setInsp({ qty_good: v })} />
+                  </Field>
+                </div>
+                {failed !== null && offered > 0 && (
+                  failed < 0
+                    ? <FormMessage tone="warn">Passed is more than offered — please check.</FormMessage>
+                    : <FormMessage tone={failed === 0 ? 'success' : 'info'}>
+                        Failed: <strong>{failed}</strong> · Pass rate: <strong>{calcPassRate(good, offered).toFixed(1)}%</strong>
+                      </FormMessage>
+                )}
+              </Step>
+              <MoreDetails filled={inspForm.notes ? 1 : 0}>
+                <Field label="Note" htmlFor="ins-note"><input id="ins-note" type="text" className="input" value={inspForm.notes} onChange={e => setInsp({ notes: e.target.value })} /></Field>
+              </MoreDetails>
+              <FormActions error={formError} saving={saving} onCancel={() => setShowForm(false)} />
+            </form>
+          )}
+
+          {recordType === 'ic' && (
+            <form onSubmit={handleSaveIC} className="fk-form" noValidate>
+              <Step n={2} title="Which day?"><DateQuick value={icForm.date} onChange={v => setIc({ date: v })} /></Step>
+              <Step n={3} title="Certificate details">
+                <Field label="IC number" required htmlFor="ic-no">
+                  <input id="ic-no" type="text" className="input" value={icForm.ic_number} onChange={e => setIc({ ic_number: e.target.value })} placeholder="As printed on the certificate" />
+                </Field>
+                <ChoiceChips options={DISCOMS} value={icForm.discom} onChange={v => setIc({ discom: v })} ariaLabel="DISCOM" />
+                <ChoiceChips options={kvaOptions} value={icForm.kva} onChange={v => setIc({ kva: v })} ariaLabel="kVA" />
+              </Step>
+              <Step n={4} title="How many?">
+                <div className="fk-two">
+                  <Field label="Qty OK" required htmlFor="ic-ok">
+                    <NumberInput id="ic-ok" large unit="nos" value={icForm.qty_ok} onChange={v => setIc({ qty_ok: v })} />
+                  </Field>
+                  <Field label="Qty out" optional htmlFor="ic-out">
+                    <NumberInput id="ic-out" large unit="nos" value={icForm.qty_out} onChange={v => setIc({ qty_out: v })} placeholder="0" />
+                  </Field>
+                </div>
+              </Step>
+              <MoreDetails filled={icForm.notes ? 1 : 0}>
+                <Field label="Note" htmlFor="ic-note"><input id="ic-note" type="text" className="input" value={icForm.notes} onChange={e => setIc({ notes: e.target.value })} /></Field>
+              </MoreDetails>
+              <FormActions error={formError} saving={saving} onCancel={() => setShowForm(false)} />
+            </form>
+          )}
+
+          {recordType === 'dispatches' && (
+            <form onSubmit={handleSaveDisp} className="fk-form" noValidate>
+              <Step n={2} title="Which day?"><DateQuick value={dispForm.date} onChange={v => setDisp({ date: v })} /></Step>
+              <Step n={3} title="Sent to whom?">
+                <SuggestInput value={dispForm.vendor} onChange={v => setDisp({ vendor: v })} placeholder="Vendor name"
+                  suggestions={suggestionsFor('dispatch.vendors', dispatches.map(d => d.vendor))} />
+              </Step>
+              <Step n={4} title="Which kVA, and how many sets?">
+                <ChoiceChips options={kvaOptions} value={dispForm.kva} onChange={v => setDisp({ kva: v })} ariaLabel="kVA" />
+                <NumberInput large unit="sets" value={dispForm.sets_dispatched} onChange={v => setDisp({ sets_dispatched: v })} aria-label="Sets dispatched" />
+              </Step>
+              <MoreDetails filled={dispForm.notes ? 1 : 0}>
+                <Field label="Note" htmlFor="dp-note"><input id="dp-note" type="text" className="input" value={dispForm.notes} onChange={e => setDisp({ notes: e.target.value })} /></Field>
+              </MoreDetails>
+              <FormActions error={formError} saving={saving} onCancel={() => setShowForm(false)} />
+            </form>
+          )}
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

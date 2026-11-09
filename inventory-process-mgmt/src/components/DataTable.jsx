@@ -1,15 +1,35 @@
 import React, { useState, useMemo } from 'react';
 import { Search, ChevronUp, ChevronDown, Inbox, ChevronLeft, ChevronRight } from 'lucide-react';
 
+// Columns may be written either way:
+//   { key, label, render(value, row) }      — Dashboard
+//   { header, accessor: 'field' | row => … } — Inward, Issue, Items Master
+// Both used to be needed and only the first was read, so those three tables rendered blank.
+const colKey = (col, i) => col.key ?? (typeof col.accessor === 'string' ? col.accessor : `__col${i}`);
+const colLabel = col => col.label ?? col.header ?? '';
+const cellValue = (col, row, i) => {
+  if (col.render) return col.render(row[colKey(col, i)], row);
+  if (typeof col.accessor === 'function') return col.accessor(row);
+  return row[colKey(col, i)];
+};
+
 export default function DataTable({
-  columns = [],
+  columns: rawColumns = [],
   data = [],
-  loading = false,
+  loading: loadingProp = false,
+  isLoading = false,
   emptyMessage = 'No data available',
   onRowClick,
   searchable = false,
   actions = []
 }) {
+  const loading = loadingProp || isLoading;
+  // Function accessors can't be sorted by a field name, so they are not sortable.
+  const columns = useMemo(() => rawColumns.map((c, i) => ({
+    ...c,
+    key: colKey(c, i),
+    sortable: c.sortable ?? (typeof c.accessor === 'function' ? false : undefined),
+  })), [rawColumns]);
   const [searchTerm, setSearchTerm] = useState('');
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
   const [currentPage, setCurrentPage] = useState(1);
@@ -89,7 +109,7 @@ export default function DataTable({
                   onClick={() => col.sortable !== false && handleSort(col.key)}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    {col.label}
+                    {colLabel(col)}
                     {col.sortable !== false && sortConfig.key === col.key && (
                       sortConfig.direction === 'asc' ? <ChevronUp size={14} /> : <ChevronDown size={14} />
                     )}
@@ -129,7 +149,7 @@ export default function DataTable({
                 >
                   {columns.map((col, cIdx) => (
                     <td key={cIdx}>
-                      {col.render ? col.render(row[col.key], row) : row[col.key]}
+                      {cellValue(col, row, cIdx)}
                     </td>
                   ))}
                   {actions.length > 0 && (

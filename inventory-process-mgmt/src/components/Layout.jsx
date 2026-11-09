@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
+import { ToastProvider } from './form/Toast';
 
 export default function Layout({ children }) {
   // Try to load collapsed state from localStorage, default to false
@@ -22,7 +23,8 @@ export default function Layout({ children }) {
       <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
       
       <div style={{ 
-        flex: 1, 
+        flex: 1,
+        minWidth: 0, // let wide tables scroll inside their card instead of stretching the page
         marginLeft: `${sidebarWidth}px`,
         transition: 'margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
         display: 'flex',
@@ -31,9 +33,11 @@ export default function Layout({ children }) {
         <TopBar />
         
         <main className="page-container" style={{ flex: 1, width: '100%' }}>
-          <div className="animate-fade-in">
-            {children}
-          </div>
+          <ToastProvider>
+            <div className="animate-fade-in">
+              {children}
+            </div>
+          </ToastProvider>
         </main>
       </div>
     </div>

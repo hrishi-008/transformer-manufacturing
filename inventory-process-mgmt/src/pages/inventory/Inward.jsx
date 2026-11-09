@@ -1,11 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
-import { ChevronLeft, ChevronRight, Plus, Calendar, Package, Save, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Calendar, Package, Trash2 } from 'lucide-react';
 import DataTable from '../../components/DataTable';
+import { todayISO, friendlyDate } from '../../lib/dates';
+import { recall, rememberInList, suggestionsFor } from '../../lib/formMemory';
+import {
+  Step, Field, DateQuick, NumberInput, SuggestInput, ItemPicker, MoreDetails, FormActions,
+} from '../../components/form/FormKit';
+import { useToast, friendlyError } from '../../components/form/Toast';
 
 const Inward = () => {
   const { tenant } = useAuth();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [currentDate, setCurrentDate] = useState(new Date());
   const [items, setItems] = useState([]);
   const [inwardEntries, setInwardEntries] = useState([]);
@@ -13,7 +22,7 @@ const Inward = () => {
   const [loading, setLoading] = useState(true);
   const [formData, setFormData] = useState({
     item_id: '',
-    date: new Date().toISOString().split('T')[0],
+    date: todayISO(),
     quantity: '',
     supplier: '',
     invoice_no: '',
@@ -64,14 +73,15 @@ const Inward = () => {
     if (data) setRecentEntries(data);
   };
 
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-  };
+  const set = patch => { setFormError(''); setFormData(prev => ({ ...prev, ...patch })); };
+  const selectedItem = items.find(i => String(i.id) === String(formData.item_id));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.item_id || !formData.quantity || !formData.date) return;
+    if (!formData.item_id) return setFormError('Choose the item that came in.');
+    if (!formData.date) return setFormError('Choose the date.');
+    if (!(parseFloat(formData.quantity) > 0)) return setFormError('Type how much came in (more than zero).');
+    if (!tenant?.id) return setFormError('Your login is not linked to the company yet. Please tell your admin.');
 
     const payload = {
       tenant_id: tenant.id,
@@ -83,12 +93,17 @@ const Inward = () => {
       notes: formData.notes
     };
 
+    setSaving(true);
     const { error } = await supabase.from('inward_entries').insert([payload]);
-    if (!error) {
-      setFormData(prev => ({ ...prev, quantity: '', supplier: '', invoice_no: '', notes: '' }));
-      fetchInwardEntries();
-      fetchRecentEntries();
-    }
+    setSaving(false);
+    if (error) { setFormError(friendlyError(error)); return; }
+    rememberInList('inward.items', formData.item_id);
+    rememberInList('suppliers', formData.supplier);
+    toast.success(`Saved: ${payload.quantity} ${selectedItem?.unit || ''} of ${selectedItem?.name || 'item'} on ${friendlyDate(payload.date)}.`);
+    // Keep the date and supplier — the next line of the same delivery usually shares them.
+    setFormData(prev => ({ ...prev, item_id: '', quantity: '', invoice_no: prev.invoice_no, notes: '' }));
+    fetchInwardEntries();
+    fetchRecentEntries();
   };
 
   const handleDeleteEntry = async (id) => {
@@ -139,7 +154,7 @@ const Inward = () => {
     { 
       header: 'Actions', 
       accessor: (row) => (
-        <button onClick={() => handleDeleteEntry(row.id)} className="text-[var(--color-danger)] hover:opacity-80">
+        <button onClick={() => handleDeleteEntry(row.id)} title="Delete this receipt" style={{ color: 'var(--color-danger)' }}>
           <Trash2 size={16} />
         </button>
       )
@@ -148,14 +163,18 @@ const Inward = () => {
 
   return (
     <div className="page-container">
-      <div className="page-header mb-6">
-        <h1 className="page-title text-2xl font-bold">Material Receipts (Inward)</h1>
-        <p className="text-gray-400 text-sm mt-1">Record and view monthly material inwards.</p>
+      <div className="page-header" style={{ marginBottom: '1.5rem' }}>
+        <div>
+          <h1 className="page-title">Material Receipts (Inward)</h1>
+          <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+            Record material that came into the store. The grid shows what came in on each day of the month.
+          </p>
+        </div>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-6">
+      <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
         {/* Left Section - Grid */}
-        <div className="flex-1 lg:w-3/5">
+        <div style={{ flex: '1 1 400px', minWidth: 0 }}>
           <div className="card glass">
             <div className="card-header border-b border-gray-800 p-4 flex items-center justify-between">
               <h2 className="text-lg font-semibold flex items-center gap-2">
@@ -217,56 +236,40 @@ const Inward = () => {
         </div>
 
         {/* Right Section - Entry Form */}
-        <div className="w-full lg:w-2/5 xl:w-1/3 space-y-6">
-          <div className="card glass">
-            <div className="card-header border-b border-gray-800 p-4">
-              <h2 className="text-lg font-semibold flex items-center gap-2">
-                <Plus size={20} className="text-[var(--color-success)]"/>
-                Add Receipt
-              </h2>
-            </div>
-            <div className="card-body p-4">
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="form-group">
-                  <label className="label">Select Item *</label>
-                  <select className="select w-full" name="item_id" value={formData.item_id} onChange={handleInputChange} required>
-                    <option value="">-- Choose Item --</option>
-                    {items.map(item => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
-                  </select>
-                </div>
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="form-group">
-                    <label className="label">Date *</label>
-                    <input type="date" className="input w-full" name="date" value={formData.date} onChange={handleInputChange} required />
-                  </div>
-                  <div className="form-group">
-                    <label className="label">Quantity *</label>
-                    <input type="number" step="0.01" className="input w-full" name="quantity" value={formData.quantity} onChange={handleInputChange} required min="0.01" />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="form-group">
-                    <label className="label">Supplier</label>
-                    <input type="text" className="input w-full" name="supplier" value={formData.supplier} onChange={handleInputChange} />
-                  </div>
-                  <div className="form-group">
-                    <label className="label">Invoice No</label>
-                    <input type="text" className="input w-full" name="invoice_no" value={formData.invoice_no} onChange={handleInputChange} />
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label className="label">Notes</label>
-                  <textarea className="input w-full h-20 resize-none" name="notes" value={formData.notes} onChange={handleInputChange}></textarea>
-                </div>
-
-                <button type="submit" className="btn btn-primary w-full flex justify-center items-center gap-2">
-                  <Save size={18} /> Save Receipt
-                </button>
-              </form>
-            </div>
+        <div className="card" style={{ flex: '0 1 380px', minWidth: '320px' }}>
+          <div className="card-header">
+            <h2 style={{ fontSize: '1.05rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+              <Plus size={20} color="var(--color-success)" /> Material received
+            </h2>
+          </div>
+          <div className="card-body">
+            <form onSubmit={handleSubmit} className="fk-form" noValidate>
+              <Step n={1} title="Which item?">
+                <ItemPicker items={items} value={formData.item_id} onChange={v => set({ item_id: v })}
+                  recentIds={recall('inward.items', [])} />
+              </Step>
+              <Step n={2} title="Which day?">
+                <DateQuick value={formData.date} onChange={v => set({ date: v })} />
+              </Step>
+              <Step n={3} title="How much came in?">
+                <NumberInput large unit={selectedItem?.unit} value={formData.quantity}
+                  onChange={v => set({ quantity: v })} aria-label="Quantity received" />
+              </Step>
+              <Field label="From which supplier?" optional htmlFor="in-supplier">
+                <SuggestInput id="in-supplier" value={formData.supplier} onChange={v => set({ supplier: v })}
+                  placeholder="Supplier name"
+                  suggestions={suggestionsFor('suppliers', recentEntries.map(r => r.supplier))} />
+              </Field>
+              <MoreDetails filled={[formData.invoice_no, formData.notes].filter(Boolean).length}>
+                <Field label="Invoice / challan number" htmlFor="in-invoice">
+                  <input id="in-invoice" type="text" className="input" value={formData.invoice_no} onChange={e => set({ invoice_no: e.target.value })} />
+                </Field>
+                <Field label="Note" htmlFor="in-notes">
+                  <input id="in-notes" type="text" className="input" value={formData.notes} onChange={e => set({ notes: e.target.value })} />
+                </Field>
+              </MoreDetails>
+              <FormActions error={formError} saving={saving} saveLabel="Save receipt" />
+            </form>
           </div>
         </div>
       </div>

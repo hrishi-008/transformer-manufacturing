@@ -2,19 +2,19 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
 import {
-  ChevronLeft, ChevronRight, Plus, Save, X, Calendar, Factory,
-  TrendingUp, AlertTriangle, CheckCircle, Layers
+  ChevronLeft, ChevronRight, Plus, Calendar, Factory,
+  AlertTriangle, CheckCircle, Layers, Truck, ClipboardList
 } from 'lucide-react';
 import {
   KVA_RATINGS,
   CHINTAMANI_WIP_STAGES,
   SUMESH_WIP_STAGES,
-  CONVERSION_FACTORS,
   computeLineWIP,
   afterOpening,
-  weightToJobs,
 } from '../../lib/formulaEngine';
 import SEED_DATA from '../../lib/seedData.js';
+import ProductionEntry from './ProductionEntry';
+import { friendlyDate } from '../../lib/dates';
 
 // ─── Stage definitions per production line ────────────────────────────────────
 
@@ -89,11 +89,6 @@ const tabStyle = (active) => ({
 
 const fmtQty = (v) => (Number.isInteger(v) ? v : (+v).toFixed(2));
 
-const ADJUSTMENT_KINDS = [
-  ['stock_count', 'Stock count correction'],
-  ['removal',     'Sent out / scrapped'],
-];
-
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function ProductionTracker() {
@@ -103,39 +98,14 @@ export default function ProductionTracker() {
   const [selectedLineName, setSelectedLineName] = useState('Chintamani');
   const [lines, setLines] = useState([]);
   const [entries, setEntries] = useState([]);        // every app-keyed production row for this line
-  const [showForm, setShowForm] = useState(false);
+  // The entry form: null when closed, else which of its three choices to open on and the date
+  const [entry, setEntry] = useState(null);           // { mode, date }
   const [activeView, setActiveView] = useState('daily'); // 'daily' | 'wip'
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [receipts, setReceipts] = useState([]);      // every app-keyed vendor purchase for this line
   const [adjustments, setAdjustments] = useState([]); // every app-keyed stock adjustment for this line
   const [snapshotDate, setSnapshotDate] = useState(''); // '' = latest
-  const [entryMode, setEntryMode] = useState('production'); // 'production' | 'receipt' | 'adjustment'
-  const [formData, setFormData] = useState({
-    date: new Date().toISOString().split('T')[0],
-    stage: 'CORE',
-    wipKey: 'WIP_JOBS',      // receipt / adjustment mode: which stock it lands in
-    vendor: '',
-    kind: 'stock_count',     // adjustment mode
-    notes: '',
-    useWeight: false,        // production mode: key kg, let the app derive jobs
-    quantities: KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: '' }), {}),
-  });
-
-  // Jobs derived from whatever is currently typed, honouring the kg toggle.
-  const derivedQty = (kva) => {
-    const raw = parseFloat(formData.quantities[kva]);
-    if (!raw) return 0;
-    if (entryMode === 'adjustment') return raw;   // signed: + found extra, − found short / sent out
-    if (raw <= 0) return 0;
-    if (entryMode === 'production' && formData.useWeight) {
-      const jobs = weightToJobs(formData.stage, Number(kva), raw);
-      return jobs === null ? 0 : jobs;
-    }
-    return raw;
-  };
-  const factorFor = (kva) => CONVERSION_FACTORS[formData.stage]?.[Number(kva)] ?? null;
-  const stageTakesWeight = !!CONVERSION_FACTORS[formData.stage];
+  const openEntry = (mode = 'production', date) => setEntry({ mode, date });
 
   useEffect(() => { fetchLines(); }, []);
   // The WIP balance needs EVERY app row since the sheet ended, not just the month on screen.
@@ -178,74 +148,6 @@ export default function ProductionTracker() {
     setReceipts(r);
     setAdjustments(a);
     setLoading(false);
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      const rows = Object.keys(formData.quantities)
-        .map(kva => ({ kva, qty: derivedQty(kva) }))
-        .filter(r => r.qty !== 0);
-
-      if (rows.length === 0) throw new Error('Enter a quantity against at least one rating.');
-
-      // RLS on both tables is WITH CHECK (tenant_id = current_tenant_id()); a row without
-      // tenant_id is rejected with an opaque policy error, so fail clearly here instead.
-      if (!tenant?.id) throw new Error('Your profile has no workspace (tenant) yet — sign out and back in, or ask an admin.');
-
-      if (entryMode === 'receipt') {
-        if (!formData.vendor.trim()) throw new Error('Name the vendor this was bought from.');
-        const { error } = await supabase.from('vendor_receipts').insert(
-          rows.map(({ kva, qty }) => ({
-            tenant_id:    tenant.id,
-            production_line_name: selectedLineName,
-            receipt_date: formData.date,
-            wip_key:      formData.wipKey,
-            kva_rating:   parseInt(kva),
-            quantity:     qty,
-            vendor:       formData.vendor.trim(),
-            notes:        formData.notes.trim() || null,
-            created_by:   user?.id,
-          })));
-        if (error) throw error;
-      } else if (entryMode === 'adjustment') {
-        if (!formData.notes.trim()) throw new Error('Say why the stock is being corrected.');
-        const { error } = await supabase.from('stock_adjustments').insert(
-          rows.map(({ kva, qty }) => ({
-            tenant_id:       tenant.id,
-            production_line_name: selectedLineName,
-            adjustment_date: formData.date,
-            wip_key:         formData.wipKey,
-            kva_rating:      parseInt(kva),
-            quantity:        qty,
-            kind:            formData.kind,
-            notes:           formData.notes.trim(),
-            created_by:      user?.id,
-          })));
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from('production_entries').insert(
-          rows.map(({ kva, qty }) => ({
-            tenant_id:   tenant.id,
-            production_line_name: selectedLineName,
-            entry_date:  formData.date,
-            stage_key:   formData.stage,
-            kva_rating:  parseInt(kva),
-            quantity:    qty,
-            created_by:  user?.id,
-          })));
-        if (error) throw error;
-      }
-
-      setShowForm(false);
-      setFormData({ ...formData, vendor: '', notes: '',
-        quantities: KVA_RATINGS.reduce((a, k) => ({ ...a, [k]: '' }), {}) });
-      fetchEntries();
-    } catch (err) {
-      alert('Save failed: ' + err.message);
-    } finally {
-      setSaving(false);
-    }
   };
 
   // ─── Compute WIP: sheet history (seed) + everything keyed in the app ──────────
@@ -323,17 +225,24 @@ export default function ProductionTracker() {
             Daily entry · WIP running balance · Prefilled from {seedLine?.source?.split(' / ')[0] ?? 'the production sheet'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexShrink: 0 }}>
           <select
             className="select"
-            style={{ width: '200px' }}
+            style={{ width: '180px' }}
+            aria-label="Production line"
             value={selectedLineName}
             onChange={e => { setSelectedLineName(e.target.value); setSelectedStage('CORE'); setActiveView('daily'); }}
           >
             {lines.map(l => <option key={l.id || l.name} value={l.name}>{l.name}</option>)}
           </select>
-          <button className="btn btn-primary" onClick={() => setShowForm(true)}>
-            <Plus size={18} /> Add Entry
+          <button className="btn btn-secondary" onClick={() => openEntry('receipt')} title="Finished jobs, tanks or parts bought from a vendor">
+            <Truck size={18} /> Bought in
+          </button>
+          <button className="btn btn-secondary" onClick={() => openEntry('adjustment')} title="Physical count is different, or items sent out / scrapped">
+            <ClipboardList size={18} /> Fix stock
+          </button>
+          <button className="btn btn-primary" onClick={() => openEntry('production')}>
+            <Plus size={18} /> Add today&apos;s work
           </button>
         </div>
       </div>
@@ -341,10 +250,9 @@ export default function ProductionTracker() {
       {/* Where the sheet ends and the app takes over */}
       {seedLine && (
         <div className="card" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', fontSize: '0.8rem', color: 'var(--color-text-secondary)', borderLeft: '3px solid var(--color-primary)' }}>
-          Sheet history loaded: opening <strong>{seedLine.opening_date}</strong> → last entry <strong>{sheetThrough}</strong>
-          {' '}({seedLine.source}).
+          Your Excel sheet is loaded from <strong>{friendlyDate(seedLine.opening_date)}</strong> to <strong>{friendlyDate(sheetThrough)}</strong>.
           {selectedLineName === 'Chintamani'
-            ? <> Key new days from <strong>the day after {sheetThrough}</strong>; the balances below then carry on from the sheet.</>
+            ? <> Enter new work from <strong>the day after {friendlyDate(sheetThrough)}</strong> — the stock figures carry on from the sheet.</>
             : <> This line has no daily data in the live workbook.</>}
           {appCount > 0 && <> · <strong>{appCount}</strong> row{appCount === 1 ? '' : 's'} keyed in the app.</>}
           {ignoredCount > 0 && (
@@ -381,9 +289,14 @@ export default function ProductionTracker() {
             setActiveView(v);
             setSelectedStage(v === 'wip' ? wipDefs[0].wipKey : inputStages[0].key);
           }}>
-            {v === 'daily' ? '📅 Daily Input Grid' : '📊 WIP Running Balance'}
+            {v === 'daily' ? '📅 What was made each day' : '📊 Stock at each stage (running balance)'}
           </button>
         ))}
+        {activeView === 'daily' && (
+          <span style={{ alignSelf: 'center', marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+            Tip: click any day to add work for that day.
+          </span>
+        )}
       </div>
 
       <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'flex-start' }}>
@@ -446,7 +359,10 @@ export default function ProductionTracker() {
                     const isToday = today.getDate() === day && today.getMonth() === month && today.getFullYear() === year;
                     const rowTotal = KVA_RATINGS.reduce((s, kva) => s + getQty(day, kva), 0);
                     return (
-                      <tr key={day} style={{ borderBottom: '1px solid var(--color-border)', background: isToday ? 'rgba(108,99,255,0.06)' : 'transparent' }}>
+                      <tr key={day}
+                          onClick={() => openEntry('production', fmtDate(year, month, day))}
+                          title={`Click to add work for ${day} ${monthName}`}
+                          style={{ borderBottom: '1px solid var(--color-border)', background: isToday ? 'rgba(108,99,255,0.06)' : 'transparent', cursor: 'pointer' }}>
                         <td style={{ padding: '0.5rem 1rem', fontWeight: isToday ? 700 : 400, color: isToday ? 'var(--color-primary)' : 'var(--color-text)' }}>{day}</td>
                         {KVA_RATINGS.map(kva => {
                           const { sheet, app } = getParts(day, kva);
@@ -534,138 +450,6 @@ export default function ProductionTracker() {
           </div>
         </div>
 
-        {/* Entry Form */}
-        {showForm && (
-          <div className="card" style={{ width: '300px', flexShrink: 0, position: 'sticky', top: '1.5rem' }}>
-            <div className="card-header">
-              <h3 style={{ fontWeight: 600, margin: 0 }}>
-                {entryMode === 'receipt' ? 'Bought from vendor' : entryMode === 'adjustment' ? 'Correct a stock' : 'Add Entry'}
-              </h3>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowForm(false)}><X size={18} /></button>
-            </div>
-            <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-
-              {/* Made here, or bought in? These land in the same stock by different routes. */}
-              <div style={{ display: 'flex', gap: '0.35rem' }}>
-                {[['production', 'Made here'], ['receipt', 'Bought in'], ['adjustment', 'Adjust']].map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    className={entryMode === mode ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
-                    style={{ flex: 1 }}
-                    onClick={() => setEntryMode(mode)}
-                  >{label}</button>
-                ))}
-              </div>
-
-              <div className="form-group">
-                <label className="label">Date</label>
-                <input type="date" className="input" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} />
-                {sheetThrough && formData.date && formData.date <= sheetThrough && (
-                  <div style={{ fontSize: '0.7rem', color: 'var(--color-warning)', marginTop: '0.3rem' }}>
-                    The sheet already covers this date (through {sheetThrough}). This will be added on top of the sheet&apos;s figures.
-                  </div>
-                )}
-              </div>
-
-              {entryMode === 'production' ? (
-                <div className="form-group">
-                  <label className="label">Stage</label>
-                  <select className="select" value={formData.stage} onChange={e => setFormData({ ...formData, stage: e.target.value, useWeight: false })}>
-                    {inputStages.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
-                  </select>
-                </div>
-              ) : (
-                <>
-                  <div className="form-group">
-                    <label className="label">Goes into stock as</label>
-                    <select className="select" value={formData.wipKey} onChange={e => setFormData({ ...formData, wipKey: e.target.value })}>
-                      {wipDefs.map(w => <option key={w.wipKey} value={w.wipKey}>{w.label}</option>)}
-                    </select>
-                  </div>
-                  {entryMode === 'receipt' ? (
-                    <div className="form-group">
-                      <label className="label">Vendor</label>
-                      <input type="text" className="input" placeholder="Who it was bought from"
-                        value={formData.vendor}
-                        onChange={e => setFormData({ ...formData, vendor: e.target.value })} />
-                    </div>
-                  ) : (
-                    <div className="form-group">
-                      <label className="label">Why</label>
-                      <select className="select" value={formData.kind} onChange={e => setFormData({ ...formData, kind: e.target.value })}>
-                        {ADJUSTMENT_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                      </select>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', marginTop: '0.3rem' }}>
-                        Type + for found extra, − for found short or sent out. Same as the sheet&apos;s hand-typed +N / −N.
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {entryMode === 'production' && stageTakesWeight && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.78rem' }}>
-                  <input type="checkbox" id="useWeight" checked={formData.useWeight}
-                    onChange={e => setFormData({ ...formData, useWeight: e.target.checked })} />
-                  <label htmlFor="useWeight" style={{ color: 'var(--color-text-secondary)', cursor: 'pointer' }}>
-                    Enter kilograms — work out the jobs for me
-                  </label>
-                </div>
-              )}
-
-              <div>
-                <label className="label">
-                  {entryMode === 'production' && formData.useWeight ? 'Kilograms by kVA' : 'Quantities by kVA'}
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
-                  {KVA_RATINGS.map(kva => {
-                    const showConv = entryMode === 'production' && formData.useWeight;
-                    const factor   = factorFor(kva);
-                    const jobs     = derivedQty(kva);
-                    return (
-                      <div key={kva}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                          <span style={{ width: '56px', fontSize: '0.75rem', color: 'var(--color-text-secondary)', flexShrink: 0 }}>{kva} kVA</span>
-                          <input
-                            type="number" min={entryMode === 'adjustment' ? undefined : 0} step="0.01" className="input" style={{ flex: 1 }}
-                            value={formData.quantities[kva]}
-                            onChange={e => setFormData({ ...formData, quantities: { ...formData.quantities, [kva]: e.target.value } })}
-                            placeholder={showConv ? 'kg' : entryMode === 'adjustment' ? '+ / −' : '0'}
-                            disabled={showConv && factor === null}
-                          />
-                        </div>
-                        {showConv && (
-                          <div style={{ fontSize: '0.68rem', marginLeft: '68px', marginTop: '0.15rem',
-                                        color: factor === null ? 'var(--color-warning)' : 'var(--color-text-muted)' }}>
-                            {factor === null
-                              ? `no kg-per-job figure known for ${kva} kVA — enter jobs instead`
-                              : `÷ ${factor} kg per job = ${jobs ? jobs.toFixed(2) : '0'} jobs`}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {entryMode !== 'production' && (
-                <div className="form-group">
-                  <label className="label">{entryMode === 'adjustment' ? 'Reason (required)' : 'Note (optional)'}</label>
-                  <input type="text" className="input"
-                    placeholder={entryMode === 'adjustment' ? 'e.g. month-end physical count' : 'Invoice no., lot, anything useful'}
-                    value={formData.notes}
-                    onChange={e => setFormData({ ...formData, notes: e.target.value })} />
-                </div>
-              )}
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowForm(false)}>Cancel</button>
-                <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleSave} disabled={saving}>
-                  <Save size={16} /> {saving ? 'Saving…' : 'Save'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Current WIP snapshot */}
@@ -730,6 +514,22 @@ export default function ProductionTracker() {
           </div>
         </div>
       )}
+
+      <ProductionEntry
+        open={!!entry}
+        onClose={() => setEntry(null)}
+        initialMode={entry?.mode}
+        initialDate={entry?.date}
+        lineName={selectedLineName}
+        inputStages={inputStages}
+        wipDefs={wipDefs}
+        wipData={wipData}
+        sheetThrough={sheetThrough}
+        vendorsSeen={receipts.map(r => r.vendor)}
+        tenant={tenant}
+        user={user}
+        onSaved={fetchEntries}
+      />
     </div>
   );
 }
