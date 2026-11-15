@@ -1,13 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
-import { ChevronLeft, ChevronRight, Minus, Calendar, Activity, Save } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Calendar, Activity } from 'lucide-react';
 import DataTable from '../../components/DataTable';
-import { calcClosingBalance, calcAvailableJobs } from '../../lib/formulaEngine';
+import { calcClosingBalance, calcAvailableJobs, KVA_RATINGS } from '../../lib/formulaEngine';
 import SEED_DATA from '../../lib/seedData.js';
+import { todayISO, friendlyDate } from '../../lib/dates';
+import { recall, remember, rememberInList } from '../../lib/formMemory';
+import {
+  Step, Field, ChoiceChips, DateQuick, NumberInput, ItemPicker, MoreDetails, FormMessage, FormActions,
+} from '../../components/form/FormKit';
+import { useToast, friendlyError } from '../../components/form/Toast';
 
-// kVA ratings matching both the Excel sheet and our production tracker
-const KVA_RATINGS_ALL = ['ALL', '10', '16', '25', '63', '100'];
+// kVA ratings — the same list the production tracker uses (stored here as strings)
+const KVA_STRINGS = KVA_RATINGS.map(String);
+const KVA_RATINGS_ALL = ['ALL', ...KVA_STRINGS];
 
 // ─── kVA requirement per job per item (from Stock Production Register — ISSUE sheet) ───
 // These numbers come from the item_kva_requirements analysis.
@@ -24,6 +31,9 @@ const DEFAULT_REQ_PER_JOB = {
 
 const Issue = () => {
   const { tenant } = useAuth();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [currentDate, setCurrentDate]       = useState(new Date());
   const [activeKvaFilter, setActiveKvaFilter] = useState('ALL');
   const [items, setItems]                   = useState([]);
@@ -32,8 +42,8 @@ const Issue = () => {
   const [loading, setLoading]               = useState(true);
   const [formData, setFormData]             = useState({
     item_id:       '',
-    kva_rating:    '10',
-    date:          new Date().toISOString().split('T')[0],
+    kva_rating:    recall('issue.kva', '10'),
+    date:          todayISO(),
     quantity:      '',
     job_reference: '',
     notes:         '',
@@ -113,9 +123,19 @@ const Issue = () => {
     setLoading(false);
   };
 
+  const set = patch => { setFormError(''); setFormData(p => ({ ...p, ...patch })); };
+  const selectedItem = items.find(i => String(i.id) === String(formData.item_id));
+  const available = stockSummary.find(i => i.id === formData.item_id)?.closing_balance;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.item_id || !formData.quantity || !formData.date) return;
+    if (!formData.item_id) return setFormError('Choose the item that was issued.');
+    if (!formData.date) return setFormError('Choose the date.');
+    if (!(parseFloat(formData.quantity) > 0)) return setFormError('Type how much was issued (more than zero).');
+    if (String(formData.item_id).startsWith('seed-')) {
+      return setFormError('This item list is a preview from the Excel sheet. Add the item in Items Master first, then issue it.');
+    }
+    setSaving(true);
     const { error } = await supabase.from('issue_entries').insert([{
       tenant_id:     tenant.id,
       item_id:       formData.item_id,
@@ -125,10 +145,13 @@ const Issue = () => {
       job_reference: formData.job_reference,
       notes:         formData.notes,
     }]);
-    if (!error) {
-      setFormData(p => ({ ...p, quantity: '', job_reference: '', notes: '' }));
-      fetchData();
-    }
+    setSaving(false);
+    if (error) { setFormError(friendlyError(error)); return; }
+    rememberInList('issue.items', formData.item_id);
+    remember('issue.kva', formData.kva_rating);
+    toast.success(`Saved: ${formData.quantity} ${selectedItem?.unit || ''} of ${selectedItem?.name || 'item'} issued for ${formData.kva_rating} kVA on ${friendlyDate(formData.date)}.`);
+    setFormData(p => ({ ...p, item_id: '', quantity: '', job_reference: '', notes: '' }));
+    fetchData();
   };
 
   const changeMonth = (offset) => {
@@ -270,60 +293,47 @@ const Issue = () => {
         </div>
 
         {/* Issue form */}
-        <div className="card" style={{ width: '300px', flexShrink: 0, position: 'sticky', top: '1.5rem' }}>
+        <div className="card" style={{ width: '380px', flexShrink: 0 }}>
           <div className="card-header">
-            <h2 style={{ fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Minus size={18} color="var(--color-danger)" /> Issue Material
+            <h2 style={{ fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.05rem' }}>
+              <Minus size={18} color="var(--color-danger)" /> Material issued
             </h2>
           </div>
           <div className="card-body">
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-              <div className="form-group">
-                <label className="label">Select Item *</label>
-                <select className="select" name="item_id" value={formData.item_id} onChange={e => setFormData(p => ({ ...p, item_id: e.target.value }))} required>
-                  <option value="">— Choose Item —</option>
-                  {items.map(item => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}
-                </select>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
-                  <label className="label">kVA *</label>
-                  <select className="select" value={formData.kva_rating} onChange={e => setFormData(p => ({ ...p, kva_rating: e.target.value }))}>
-                    {['10','16','25','63','100'].map(k => <option key={k} value={k}>{k} kVA</option>)}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="label">Date *</label>
-                  <input type="date" className="input" value={formData.date} onChange={e => setFormData(p => ({ ...p, date: e.target.value }))} required />
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
-                  <label className="label">Quantity *</label>
-                  <input type="number" step="0.01" min="0.01" className="input" value={formData.quantity} onChange={e => setFormData(p => ({ ...p, quantity: e.target.value }))} required />
-                </div>
-                <div className="form-group">
-                  <label className="label">Job Ref</label>
-                  <input type="text" className="input" placeholder="Job Card No." value={formData.job_reference} onChange={e => setFormData(p => ({ ...p, job_reference: e.target.value }))} />
-                </div>
-              </div>
-              {/* Available stock hint */}
-              {formData.item_id && (
-                <div style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: '0.65rem 0.875rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>Available Stock:</span>
-                  <span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>
-                    {(stockSummary.find(i => i.id === formData.item_id)?.closing_balance || 0).toFixed(2)}{' '}
-                    {items.find(i => i.id === formData.item_id)?.unit}
-                  </span>
-                </div>
-              )}
-              <div className="form-group">
-                <label className="label">Notes</label>
-                <input type="text" className="input" value={formData.notes} onChange={e => setFormData(p => ({ ...p, notes: e.target.value }))} />
-              </div>
-              <button type="submit" className="btn btn-danger" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}>
-                <Save size={16} /> Submit Issue
-              </button>
+            <form onSubmit={handleSubmit} className="fk-form" noValidate>
+              <Step n={1} title="Which item?">
+                <ItemPicker items={items} value={formData.item_id} onChange={v => set({ item_id: v })}
+                  recentIds={recall('issue.items', [])}
+                  extra={it => {
+                    const bal = stockSummary.find(x => x.id === it.id)?.closing_balance;
+                    return bal === undefined ? '' : `In stock: ${(+bal).toFixed(it.unit === 'Nos' ? 0 : 2)}`;
+                  }} />
+              </Step>
+              <Step n={2} title="For which kVA?">
+                <ChoiceChips options={KVA_STRINGS.map(k => ({ value: k, label: `${k}` }))} value={formData.kva_rating}
+                  onChange={v => set({ kva_rating: v })} ariaLabel="kVA" />
+              </Step>
+              <Step n={3} title="Which day?">
+                <DateQuick value={formData.date} onChange={v => set({ date: v })} />
+              </Step>
+              <Step n={4} title="How much was issued?">
+                <NumberInput large unit={selectedItem?.unit} value={formData.quantity}
+                  onChange={v => set({ quantity: v })} aria-label="Quantity issued" />
+                {selectedItem && available !== undefined && parseFloat(formData.quantity) > 0 && (
+                  parseFloat(formData.quantity) > available
+                    ? <FormMessage tone="warn">Only <strong>{(+available).toFixed(2)} {selectedItem.unit}</strong> in stock. Check the number, or record the receipt in Inward first.</FormMessage>
+                    : <FormMessage tone="info">Stock after this: <strong>{(available - parseFloat(formData.quantity)).toFixed(2)} {selectedItem.unit}</strong></FormMessage>
+                )}
+              </Step>
+              <MoreDetails filled={[formData.job_reference, formData.notes].filter(Boolean).length}>
+                <Field label="Job card number" htmlFor="iss-job">
+                  <input id="iss-job" type="text" className="input" value={formData.job_reference} onChange={e => set({ job_reference: e.target.value })} />
+                </Field>
+                <Field label="Note" htmlFor="iss-notes">
+                  <input id="iss-notes" type="text" className="input" value={formData.notes} onChange={e => set({ notes: e.target.value })} />
+                </Field>
+              </MoreDetails>
+              <FormActions error={formError} saving={saving} saveLabel="Save issue" />
             </form>
           </div>
         </div>

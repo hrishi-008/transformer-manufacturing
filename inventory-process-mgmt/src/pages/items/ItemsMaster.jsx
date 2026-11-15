@@ -4,13 +4,19 @@ import { useAuth } from '../../lib/AuthContext';
 import DataTable from '../../components/DataTable';
 import Modal from '../../components/Modal';
 import { Plus, Edit2, Trash2, Search, Upload, AlertCircle, Check } from 'lucide-react';
+import { KVA_RATINGS as RATINGS } from '../../lib/formulaEngine';
+import { Step, Field, ChoiceChips, NumberInput, MoreDetails, FormActions } from '../../components/form/FormKit';
+import { useToast, friendlyError } from '../../components/form/Toast';
 
 const CATEGORIES = ['ALL', 'TANK MATERIAL', 'INSULATION', 'CORE', 'WINDING', 'CONSUMABLE', 'ACCESSORIES'];
 const UNITS = ['Nos', 'Kgs', 'ltrs', 'Set', 'Meters'];
-const KVA_RATINGS = ['ALL', '10', '16', '25', '63', '100', '200', '315', '500'];
+const KVA_RATINGS = ['ALL', ...RATINGS.map(String)];
 
 const ItemsMaster = () => {
   const { tenant } = useAuth();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -53,43 +59,36 @@ const ItemsMaster = () => {
     setLoading(false);
   };
 
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-  };
+  const set = patch => { setFormError(''); setFormData(prev => ({ ...prev, ...patch })); };
+  const nextSrNo = () => items.reduce((m, i) => Math.max(m, parseInt(i.sr_no) || 0), 0) + 1;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.name.trim()) { setFormError('Type the item name.'); return; }
+    if (!tenant?.id) { setFormError('Your login is not linked to the company yet. Please tell your admin.'); return; }
     const payload = {
       ...formData,
+      name: formData.name.trim(),
       tenant_id: tenant.id,
       is_active: true,
-      sr_no: parseInt(formData.sr_no) || 0,
+      sr_no: parseInt(formData.sr_no) || nextSrNo(),
       opening_balance: parseFloat(formData.opening_balance) || 0,
       reorder_level: parseFloat(formData.reorder_level) || 0,
     };
 
-    if (editingItem) {
-      const { error } = await supabase
-        .from('items')
-        .update(payload)
-        .eq('id', editingItem.id);
-      if (!error) {
-        setIsModalOpen(false);
-        fetchItems();
-      }
-    } else {
-      const { error } = await supabase
-        .from('items')
-        .insert([payload]);
-      if (!error) {
-        setIsModalOpen(false);
-        fetchItems();
-      }
-    }
+    setSaving(true);
+    const { error } = editingItem
+      ? await supabase.from('items').update(payload).eq('id', editingItem.id)
+      : await supabase.from('items').insert([payload]);
+    setSaving(false);
+    if (error) { setFormError(friendlyError(error)); return; }
+    toast.success(editingItem ? `Saved changes to ${payload.name}.` : `Added ${payload.name}.`);
+    setIsModalOpen(false);
+    fetchItems();
   };
 
   const handleEdit = (item) => {
+    setFormError('');
     setEditingItem(item);
     setFormData({
       sr_no: item.sr_no || '',
@@ -153,7 +152,8 @@ const ItemsMaster = () => {
 
       if (parsedItems.length > 0) {
         const { error } = await supabase.from('items').insert(parsedItems);
-        if (!error) fetchItems();
+        if (error) toast.error('Could not import the file: ' + friendlyError(error));
+        else { toast.success(`Imported ${parsedItems.length} items.`); fetchItems(); }
       }
     };
     reader.readAsText(file);
@@ -162,8 +162,9 @@ const ItemsMaster = () => {
 
   const filteredItems = useMemo(() => {
     return items.filter(item => {
-      const matchesSearch = item.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                            item.category.toLowerCase().includes(searchTerm.toLowerCase());
+      const q = searchTerm.toLowerCase();
+      const matchesSearch = (item.name || '').toLowerCase().includes(q) ||
+                            (item.category || '').toLowerCase().includes(q);
       const matchesCategory = categoryFilter === 'ALL' || item.category === categoryFilter;
       return matchesSearch && matchesCategory;
     });
@@ -231,9 +232,10 @@ const ItemsMaster = () => {
             className="btn btn-primary flex items-center gap-2"
             onClick={() => {
               setEditingItem(null);
+              setFormError('');
               setFormData({
-                sr_no: '', name: '', description: '', unit: 'Nos', category: 'TANK MATERIAL',
-                applicable_kva: 'ALL', opening_balance: 0, reorder_level: 0
+                sr_no: String(nextSrNo()), name: '', description: '', unit: 'Nos', category: 'TANK MATERIAL',
+                applicable_kva: 'ALL', opening_balance: '', reorder_level: ''
               });
               setIsModalOpen(true);
             }}
@@ -283,52 +285,45 @@ const ItemsMaster = () => {
         </div>
       </div>
 
-      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editingItem ? "Edit Item" : "Add New Item"}>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="form-group">
-              <label className="label">SR No</label>
-              <input type="number" className="input w-full" name="sr_no" value={formData.sr_no} onChange={handleInputChange} required />
+      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} closeOnOverlay={false} size="lg"
+        title={editingItem ? 'Edit item' : 'Add a new item'} bodyClassName="fk-modal-body">
+        <form onSubmit={handleSubmit} className="fk-form" noValidate>
+          <Step n={1} title="Item name">
+            <input type="text" className="input" style={{ minHeight: 42 }} autoFocus value={formData.name}
+              placeholder="e.g. CRGO core lamination" aria-label="Item name"
+              onChange={e => set({ name: e.target.value })} />
+          </Step>
+          <Step n={2} title="Counted in">
+            <ChoiceChips options={UNITS} value={formData.unit} onChange={v => set({ unit: v })} ariaLabel="Unit" />
+          </Step>
+          <Step n={3} title="Type of item">
+            <ChoiceChips options={CATEGORIES.slice(1)} value={formData.category} onChange={v => set({ category: v })} ariaLabel="Category" />
+          </Step>
+          <MoreDetails
+            title="Stock levels and other details"
+            filled={[formData.description, formData.opening_balance, formData.reorder_level, formData.applicable_kva !== 'ALL' ? 1 : ''].filter(v => v !== '' && v !== 0 && v != null).length}
+          >
+            <div className="fk-two">
+              <Field label="Stock in hand today" hint="Opening balance" htmlFor="it-open">
+                <NumberInput id="it-open" unit={formData.unit} value={formData.opening_balance} onChange={v => set({ opening_balance: v })} />
+              </Field>
+              <Field label="Warn me when stock falls below" hint="Reorder level" htmlFor="it-reorder">
+                <NumberInput id="it-reorder" unit={formData.unit} value={formData.reorder_level} onChange={v => set({ reorder_level: v })} />
+              </Field>
             </div>
-            <div className="form-group">
-              <label className="label">Item Name</label>
-              <input type="text" className="input w-full" name="name" value={formData.name} onChange={handleInputChange} required />
-            </div>
-            <div className="form-group md:col-span-2">
-              <label className="label">Description</label>
-              <textarea className="input w-full resize-none h-20" name="description" value={formData.description} onChange={handleInputChange}></textarea>
-            </div>
-            <div className="form-group">
-              <label className="label">Unit</label>
-              <select className="select w-full" name="unit" value={formData.unit} onChange={handleInputChange}>
-                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="label">Category</label>
-              <select className="select w-full" name="category" value={formData.category} onChange={handleInputChange}>
-                {CATEGORIES.slice(1).map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="label">Applicable kVA</label>
-              <select className="select w-full" name="applicable_kva" value={formData.applicable_kva} onChange={handleInputChange}>
-                {KVA_RATINGS.map(k => <option key={k} value={k}>{k}</option>)}
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="label">Opening Balance</label>
-              <input type="number" step="0.01" className="input w-full" name="opening_balance" value={formData.opening_balance} onChange={handleInputChange} />
-            </div>
-            <div className="form-group">
-              <label className="label">Reorder Level</label>
-              <input type="number" step="0.01" className="input w-full" name="reorder_level" value={formData.reorder_level} onChange={handleInputChange} />
-            </div>
-          </div>
-          <div className="flex justify-end gap-3 mt-6">
-            <button type="button" className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">{editingItem ? 'Save Changes' : 'Add Item'}</button>
-          </div>
+            <Field label="Used in which kVA?">
+              <ChoiceChips small options={KVA_RATINGS.map(k => ({ value: k, label: k === 'ALL' ? 'All ratings' : k }))}
+                value={formData.applicable_kva} onChange={v => set({ applicable_kva: v })} ariaLabel="Applicable kVA" />
+            </Field>
+            <Field label="Description" htmlFor="it-desc">
+              <input id="it-desc" type="text" className="input" value={formData.description} onChange={e => set({ description: e.target.value })} />
+            </Field>
+            <Field label="Serial number (SR No)" hint="Filled in for you. Change it only if your register uses a different number." htmlFor="it-sr">
+              <input id="it-sr" type="number" className="input" style={{ maxWidth: 160 }} value={formData.sr_no} onChange={e => set({ sr_no: e.target.value })} />
+            </Field>
+          </MoreDetails>
+          <FormActions error={formError} saving={saving} onCancel={() => setIsModalOpen(false)}
+            saveLabel={editingItem ? 'Save changes' : 'Add item'} />
         </form>
       </Modal>
     </div>
